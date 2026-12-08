@@ -1,0 +1,72 @@
+name: Elasticsearch plugin - Windows package
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "elasticsearch/**"
+      - ".github/workflows/elasticsearch-windows.yml"
+  pull_request:
+    paths:
+      - "elasticsearch/**"
+      - ".github/workflows/elasticsearch-windows.yml"
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: elasticsearch/windows
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies (pinned versions)
+        run: |
+          python -m pip install --upgrade pip
+          pip install requests==2.34.2 urllib3==2.8.0 pyinstaller==6.22.3
+          pip list
+
+      - name: Build elasticsearch.exe from ../elasticsearch.py
+        run: pyinstaller elasticsearch.spec --clean --noconfirm
+
+      - name: Test the exe
+        run: |
+          function Test-Plugin($label, [string[]]$pluginArgs) {
+            $out = & .\dist\elasticsearch.exe @pluginArgs
+            try { $json = ($out -join "`n") | ConvertFrom-Json }
+            catch { throw "[$label] output is not valid JSON:`n$out" }
+            if (-not $json.plugin_version) { throw "[$label] plugin_version missing" }
+            if ($json.status -ne 0) { throw "[$label] expected status 0 (no Elasticsearch here), got: $($json.status)" }
+            Write-Host "[$label] OK - plugin_version=$($json.plugin_version) - msg=$($json.msg)"
+          }
+          # Nothing listens on port 1, so the plugin must return a clean JSON error.
+          Test-Plugin "agent key=value" @("host=127.0.0.1","port=1","ssl_option=false","elasticsearch_slow_log_enabled=False","cafile=None")
+          Test-Plugin "--key value"     @("--host","127.0.0.1","--port","1","--ssl_option","false","--elasticsearch_slow_log_enabled","False")
+          if (Test-Path .\dist\counter.json) { Write-Host "counter.json is created next to the exe" }
+          $global:LASTEXITCODE = 0
+
+      - name: Package exe + bat + cfg into a ZIP
+        run: |
+          New-Item -ItemType Directory -Force package\elasticsearch | Out-Null
+          Copy-Item dist\elasticsearch.exe, elasticsearch.bat, elasticsearch.cfg package\elasticsearch\
+          Compress-Archive -Path package\elasticsearch -DestinationPath elasticsearch-windows.zip -Force
+          (Get-FileHash elasticsearch-windows.zip -Algorithm SHA256).Hash | Set-Content elasticsearch-windows.zip.sha256
+          Get-ChildItem package\elasticsearch
+
+      - name: Upload ZIP for download
+        uses: actions/upload-artifact@v4
+        with:
+          name: elasticsearch-windows-plugin
+          path: |
+            elasticsearch/windows/elasticsearch-windows.zip
+            elasticsearch/windows/elasticsearch-windows.zip.sha256
+          retention-days: 30
