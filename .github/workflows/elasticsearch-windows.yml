@@ -12,6 +12,10 @@ on:
       - ".github/workflows/elasticsearch-windows.yml"
   workflow_dispatch:
 
+# Needed so the workflow can commit elasticsearch.exe back to the repository
+permissions:
+  contents: write
+
 jobs:
   build-windows:
     runs-on: windows-latest
@@ -32,7 +36,7 @@ jobs:
       - name: Install dependencies (pinned versions)
         run: |
           python -m pip install --upgrade pip
-          pip install requests==2.34.2 urllib3==2.8.0 pyinstaller==6.22.3
+          pip install requests==2.32.5 urllib3==2.5.0 pyinstaller==6.16.0
           pip list
 
       - name: Build elasticsearch.exe from ../elasticsearch.py
@@ -51,22 +55,30 @@ jobs:
           # Nothing listens on port 1, so the plugin must return a clean JSON error.
           Test-Plugin "agent key=value" @("host=127.0.0.1","port=1","ssl_option=false","elasticsearch_slow_log_enabled=False","cafile=None")
           Test-Plugin "--key value"     @("--host","127.0.0.1","--port","1","--ssl_option","false","--elasticsearch_slow_log_enabled","False")
-          if (Test-Path .\dist\counter.json) { Write-Host "counter.json is created next to the exe" }
           $global:LASTEXITCODE = 0
 
-      - name: Package exe + bat + cfg into a ZIP
+      - name: Place elasticsearch.exe in elasticsearch/windows
         run: |
-          New-Item -ItemType Directory -Force package\elasticsearch | Out-Null
-          Copy-Item dist\elasticsearch.exe, elasticsearch.bat, elasticsearch.cfg package\elasticsearch\
-          Compress-Archive -Path package\elasticsearch -DestinationPath elasticsearch-windows.zip -Force
-          (Get-FileHash elasticsearch-windows.zip -Algorithm SHA256).Hash | Set-Content elasticsearch-windows.zip.sha256
-          Get-ChildItem package\elasticsearch
+          Copy-Item dist\elasticsearch.exe .\elasticsearch.exe -Force
+          Get-ChildItem elasticsearch.exe, elasticsearch.bat, elasticsearch.cfg
 
-      - name: Upload ZIP for download
+      - name: Upload plugin files (for testing)
         uses: actions/upload-artifact@v4
         with:
           name: elasticsearch-windows-plugin
           path: |
-            elasticsearch/windows/elasticsearch-windows.zip
-            elasticsearch/windows/elasticsearch-windows.zip.sha256
+            elasticsearch/windows/elasticsearch.exe
+            elasticsearch/windows/elasticsearch.bat
+            elasticsearch/windows/elasticsearch.cfg
           retention-days: 30
+
+      - name: Commit elasticsearch.exe to the repository
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add elasticsearch.exe
+          git diff --cached --quiet
+          if ($LASTEXITCODE -eq 0) { Write-Host "elasticsearch.exe unchanged - nothing to commit"; exit 0 }
+          git commit -m "elasticsearch: update Windows elasticsearch.exe [skip ci]"
+          git push origin HEAD:${{ github.ref_name }}
