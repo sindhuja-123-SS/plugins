@@ -45,7 +45,7 @@ Remove-Item role.json, user.json
 
 ---
 
-## Package contents
+## Plugin files
 
 ```
 elasticsearch\
@@ -60,41 +60,41 @@ elasticsearch\
 
 ## Plugin Installation
 
-1. **Download** `elasticsearch-windows.zip` and `elasticsearch-windows.zip.sha256`
-   from the location published for this plugin (GitHub Releases or the build artifact of this repository).
-
-2. **Verify the download** (both values must be the same):
+1. **Create a folder named `elasticsearch`** and download the three plugin files into it (PowerShell):
 
    ```powershell
-   (Get-FileHash .\elasticsearch-windows.zip -Algorithm SHA256).Hash
-   Get-Content .\elasticsearch-windows.zip.sha256
+   mkdir elasticsearch
+   cd elasticsearch
+   $base = "https://raw.githubusercontent.com/site24x7/plugins/master/elasticsearch/windows"
+   Invoke-WebRequest "$base/elasticsearch.exe" -OutFile elasticsearch.exe
+   Invoke-WebRequest "$base/elasticsearch.bat" -OutFile elasticsearch.bat
+   Invoke-WebRequest "$base/elasticsearch.cfg" -OutFile elasticsearch.cfg
+   cd ..
    ```
 
-3. **Extract the ZIP and unblock the files** so Windows allows them to run:
+2. **Unblock the files** so Windows allows them to run:
 
    ```powershell
-   Expand-Archive .\elasticsearch-windows.zip -DestinationPath .\elasticsearch-windows
-   Get-ChildItem .\elasticsearch-windows\elasticsearch | Unblock-File
+   Get-ChildItem .\elasticsearch | Unblock-File
    ```
+3. **Edit `elasticsearch.cfg`** with your Elasticsearch details (see [Configurations](#configurations)).
 
-4. **Edit `elasticsearch.cfg`** with your Elasticsearch details (see [Configurations](#configurations)).
-
-5. **Test the plugin manually** – it must print JSON with `"Cluster Name"` and `"Cluster status"`:
+4. **Test the plugin manually** – it must print JSON with `"Cluster Name"` and `"Cluster status"`:
 
    ```powershell
-   .\elasticsearch-windows\elasticsearch\elasticsearch.bat "host=localhost" "port=9200" "username=site24x7_monitor" "password=<MONITOR_PASSWORD>" "ssl_option=true" "elasticsearch_slow_log_enabled=False" "cafile=None"
+   .\elasticsearch\elasticsearch.bat "host=localhost" "port=9200" "username=site24x7_monitor" "password=<MONITOR_PASSWORD>" "ssl_option=true" "elasticsearch_slow_log_enabled=False" "cafile=None"
    ```
 
    If the output contains `"status": 0`, read the `"msg"` value and see [Troubleshooting](#troubleshooting).
 
-6. **Move the `elasticsearch` folder into the agent's plugin directory** (PowerShell as Administrator):
+5. **Move the `elasticsearch` folder into the agent's plugin directory** (PowerShell as Administrator):
 
    ```powershell
-   Copy-Item .\elasticsearch-windows\elasticsearch "C:\Program Files (x86)\Site24x7\WinAgent\monitoring\Plugins\" -Recurse -Force
+   Copy-Item .\elasticsearch "C:\Program Files (x86)\Site24x7\WinAgent\monitoring\Plugins\" -Recurse -Force
    Restart-Service -DisplayName "Site24x7 Plugin Agent"
    ```
 
-7. **Wait 5–10 minutes.** The monitor `elasticsearch-<server name>` appears under **Plugin Integrations** in the Site24x7 web client.
+6. **Wait 5–10 minutes.** The monitor `elasticsearch-<server name>` appears under **Plugin Integrations** in the Site24x7 web client.
 
 ---
 
@@ -147,8 +147,11 @@ Files created automatically in the plugin folder:
 
 ```powershell
 $P = "C:\Program Files (x86)\Site24x7\WinAgent\monitoring\Plugins\elasticsearch"
+$base = "https://raw.githubusercontent.com/site24x7/plugins/master/elasticsearch/windows"
 Stop-Service -DisplayName "Site24x7 Plugin Agent"
-Copy-Item .\elasticsearch-windows\elasticsearch\elasticsearch.exe, .\elasticsearch-windows\elasticsearch\elasticsearch.bat $P -Force
+Invoke-WebRequest "$base/elasticsearch.exe" -OutFile "$P\elasticsearch.exe"
+Invoke-WebRequest "$base/elasticsearch.bat" -OutFile "$P\elasticsearch.bat"
+Get-ChildItem $P | Unblock-File
 Start-Service -DisplayName "Site24x7 Plugin Agent"
 ```
 
@@ -165,7 +168,7 @@ Your `elasticsearch.cfg` and `counter.json` are kept.
 | `Remote end closed connection without response` | Elasticsearch uses HTTPS – set `ssl_option = "true"` |
 | Store size metrics show `-1` | The user is missing the index-level `monitor` privilege |
 | Monitor does not appear | Check the folder path in step 6 and run `Get-Service *site24x7*` – all services must be `Running` |
-| `elasticsearch.exe` is blocked or quarantined | Run `Unblock-File` (step 3); allow the file in your antivirus after verifying the checksum |
+| `elasticsearch.exe` is blocked or quarantined | Run `Unblock-File` (step 2); allow the file in your antivirus |
 | Monitor goes down after a reboot | Set Elasticsearch and the Site24x7 services to start automatically |
 
 ---
@@ -181,7 +184,8 @@ Index Performance, System Performance and Node Availability. See the
 ## For developers – how the package is built
 
 The package is built automatically by GitHub Actions (`.github/workflows/elasticsearch-windows.yml`) from the same
-`elasticsearch.py` used on Linux. To build it locally on Windows with Python 3.13:
+`elasticsearch.py` used on Linux. After a change is merged into `master`, the workflow commits the new
+`elasticsearch.exe` into this folder. To build it locally on Windows with Python 3.13:
 
 ```powershell
 cd elasticsearch\windows
