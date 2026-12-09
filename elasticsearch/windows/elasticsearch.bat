@@ -1,2 +1,2 @@
 @echo off
-"%~dp0elasticsearch.exe" %*
+"%~dp0metric.exe" %*

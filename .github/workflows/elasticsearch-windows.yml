@@ -12,7 +12,7 @@ on:
       - ".github/workflows/elasticsearch-windows.yml"
   workflow_dispatch:
 
-# Needed so the workflow can commit elasticsearch.exe back to the repository
+# Needed so the workflow can commit metric.exe back to the repository
 permissions:
   contents: write
 
@@ -39,13 +39,25 @@ jobs:
           pip install requests==2.32.5 urllib3==2.5.0 pyinstaller==6.16.0
           pip list
 
-      - name: Build elasticsearch.exe from ../elasticsearch.py
-        run: pyinstaller elasticsearch.spec --clean --noconfirm
+      # PyInstaller settings (replaces the old .spec file):
+      #   ..\elasticsearch.py  -> the same plugin source used on Linux
+      #   --onefile            -> one single .exe with Python inside
+      #   --console            -> prints JSON to the console (the agent reads it)
+      #   --noupx              -> no compression (fewer antivirus false positives)
+      #   --name metric        -> output file is metric.exe
+      #   --distpath/--workpath/--specpath -> keep all build files in dist\ and build\
+      - name: Build metric.exe from ../elasticsearch.py
+        run: >
+          pyinstaller ..\elasticsearch.py
+          --onefile --console --noupx
+          --name metric
+          --distpath dist --workpath build --specpath build
+          --clean --noconfirm
 
-      - name: Test the exe
+      - name: Test metric.exe
         run: |
           function Test-Plugin($label, [string[]]$pluginArgs) {
-            $out = & .\dist\elasticsearch.exe @pluginArgs
+            $out = & .\dist\metric.exe @pluginArgs
             try { $json = ($out -join "`n") | ConvertFrom-Json }
             catch { throw "[$label] output is not valid JSON:`n$out" }
             if (-not $json.plugin_version) { throw "[$label] plugin_version missing" }
@@ -57,28 +69,28 @@ jobs:
           Test-Plugin "--key value"     @("--host","127.0.0.1","--port","1","--ssl_option","false","--elasticsearch_slow_log_enabled","False")
           $global:LASTEXITCODE = 0
 
-      - name: Place elasticsearch.exe in elasticsearch/windows
+      - name: Place metric.exe in elasticsearch/windows
         run: |
-          Copy-Item dist\elasticsearch.exe .\elasticsearch.exe -Force
-          Get-ChildItem elasticsearch.exe, elasticsearch.bat, elasticsearch.cfg
+          Copy-Item dist\metric.exe .\metric.exe -Force
+          Get-ChildItem metric.exe, elasticsearch.bat, elasticsearch.cfg
 
       - name: Upload plugin files (for testing)
         uses: actions/upload-artifact@v4
         with:
           name: elasticsearch-windows-plugin
           path: |
-            elasticsearch/windows/elasticsearch.exe
+            elasticsearch/windows/metric.exe
             elasticsearch/windows/elasticsearch.bat
             elasticsearch/windows/elasticsearch.cfg
           retention-days: 30
 
-      - name: Commit elasticsearch.exe to the repository
+      - name: Commit metric.exe to the repository
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add elasticsearch.exe
+          git add metric.exe
           git diff --cached --quiet
-          if ($LASTEXITCODE -eq 0) { Write-Host "elasticsearch.exe unchanged - nothing to commit"; exit 0 }
-          git commit -m "elasticsearch: update Windows elasticsearch.exe [skip ci]"
+          if ($LASTEXITCODE -eq 0) { Write-Host "metric.exe unchanged - nothing to commit"; exit 0 }
+          git commit -m "elasticsearch: update Windows metric.exe [skip ci]"
           git push origin HEAD:${{ github.ref_name }}

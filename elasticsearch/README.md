@@ -122,7 +122,6 @@ elasticsearch_slow_log_file_path = "/var/log/elasticsearch/*_index_indexing_slow
 		
 The agent will automatically execute the plugin within five minutes and user can see the plugin monitor under Site24x7 > Plugins > Plugin Integrations.
 
-> **No Python on your Windows server?** Use the packaged version instead – see [windows/README.md](windows/README.md).
 ---
 # Elasticsearch Monitoring Plugin Metrics
 
