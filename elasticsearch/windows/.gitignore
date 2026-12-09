@@ -1,9 +1,0 @@
-﻿build/
-dist/
-package/
-venv/
-__pycache__/
-*.zip
-*.sha256
-counter.json
-elasticsearch_plugin.log*
