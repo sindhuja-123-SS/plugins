@@ -1,0 +1,202 @@
+name: Windows plugin packages
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "*/windows/**"
+      - "*/*.py"
+      - ".github/workflows/windows-plugin-build.yml"
+  pull_request:
+    paths:
+      - "*/windows/**"
+      - "*/*.py"
+      - ".github/workflows/windows-plugin-build.yml"
+  workflow_dispatch:
+    inputs:
+      plugin:
+        description: "Plugin to build (leave empty to build ALL Windows plugins)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+# Never run two builds of the same branch at the same time
+concurrency:
+  group: windows-plugins-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # ---------- Shared by ALL plugins ----------
+  PYTHON_VERSION: "3.13"
+  PYINSTALLER_VERSION: "6.16.0"
+
+  # ---------- Windows plugin list: ONE entry per plugin ----------
+  # name      = plugin folder name (must match exactly)
+  # script    = the plugin's .py file inside that folder
+  # packages  = pip packages with exact versions, separated by spaces ("" if none)
+  # test_args = arguments for the automatic test, separated by spaces (no spaces inside a value)
+  PLUGINS: |
+    [
+      {
+        "name": "elasticsearch",
+        "script": "elasticsearch.py",
+        "packages": "requests==2.32.5 urllib3==2.5.0",
+        "test_args": "host=127.0.0.1 port=1 ssl_option=false elasticsearch_slow_log_enabled=False cafile=None"
+      }
+    ]
+
+jobs:
+  # ===============================================================
+  # Job 1: decide which plugins to BUILD and which to COMMIT
+  # ===============================================================
+  select:
+    name: Find plugins to build
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+      count: ${{ steps.pick.outputs.count }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - id: pick
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_PLUGIN: ${{ github.event.inputs.plugin }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          all=$(jq -r '.[].name' <<< "$PLUGINS")          # also fails here if the list is not valid JSON
+          echo "Windows plugins in the list: $(echo $all)"
+
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            if [ -n "$INPUT_PLUGIN" ]; then
+              if ! grep -qx "$INPUT_PLUGIN" <<< "$all"; then
+                echo "::error::'$INPUT_PLUGIN' is not in the PLUGINS list"; exit 1
+              fi
+              build="$INPUT_PLUGIN"
+            else
+              build="$all"
+            fi
+            commit="$build"                                # manual run: commit what we build
+          else
+            if [ "$EVENT" = "pull_request" ]; then base="$PR_BASE"; else base="$PUSH_BEFORE"; fi
+            if [ -z "$base" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+              build="$all"; commit="$all"
+            else
+              changed=$(git diff --name-only "$base" HEAD)
+              commit=$(cut -d/ -f1 <<< "$changed" | sort -u | grep -Fx -f <(printf '%s\n' $all) || true)
+              if grep -qx '.github/workflows/windows-plugin-build.yml' <<< "$changed"; then
+                build="$all"                               # workflow changed: build + test everything
+              else
+                build="$commit"
+              fi
+            fi
+          fi
+
+          matrix=$(jq -c --arg build "$build" --arg commit "$commit" '
+            ($build  | split("\n") | map(select(length>0))) as $b |
+            ($commit | split("\n") | map(select(length>0))) as $c |
+            {plugin: [ .[] | select(.name as $n | $b | index($n))
+                           | . + {commit: (.name as $n | ($c | index($n)) != null)} ]}' <<< "$PLUGINS")
+          count=$(jq '.plugin | length' <<< "$matrix")
+          echo "Plugins to build (commit=true means exe will be committed after merge):"
+          jq '.plugin[] | {name, commit}' <<< "$matrix"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+
+  # ===============================================================
+  # Job 2: build, test, upload and (after merge) commit each plugin
+  # ===============================================================
+  build:
+    name: Build ${{ matrix.plugin.name }}
+    needs: select
+    if: needs.select.outputs.count != '0'
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.select.outputs.matrix) }}
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: ${{ matrix.plugin.name }}/windows
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Show plugin settings
+        run: |
+          if (-not (Test-Path "..\${{ matrix.plugin.script }}")) { throw "..\${{ matrix.plugin.script }} not found" }
+          Write-Host "Plugin    : ${{ matrix.plugin.name }}"
+          Write-Host "Script    : ${{ matrix.plugin.script }}"
+          Write-Host "Packages  : ${{ matrix.plugin.packages }}"
+          Write-Host "Test args : ${{ matrix.plugin.test_args }}"
+          Write-Host "Commit    : ${{ matrix.plugin.commit }}"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install "pyinstaller==$env:PYINSTALLER_VERSION"
+          $pkgs = "${{ matrix.plugin.packages }}".Split(' ', [StringSplitOptions]::RemoveEmptyEntries)
+          if ($pkgs.Count -gt 0) { pip install @pkgs }
+          pip list
+
+      # Same PyInstaller settings for every plugin (no .spec file)
+      - name: Build metric.exe
+        run: |
+          pyinstaller "..\${{ matrix.plugin.script }}" --onefile --console --noupx --name metric --distpath dist --workpath build --specpath build --clean --noconfirm
+          if (-not (Test-Path dist\metric.exe)) { throw "dist\metric.exe was not created" }
+
+      - name: Test metric.exe
+        run: |
+          $testArgs = "${{ matrix.plugin.test_args }}".Split(' ', [StringSplitOptions]::RemoveEmptyEntries)
+          $out = & .\dist\metric.exe @testArgs
+          try { $json = ($out -join "`n") | ConvertFrom-Json }
+          catch { throw "Output is not valid JSON:`n$out" }
+          if (-not $json.plugin_version) { throw "plugin_version missing in output" }
+          Write-Host "OK - plugin_version=$($json.plugin_version) status=$($json.status) msg=$($json.msg)"
+          $global:LASTEXITCODE = 0
+
+      - name: Place metric.exe in ${{ matrix.plugin.name }}/windows
+        run: |
+          Copy-Item dist\metric.exe .\metric.exe -Force
+          Get-ChildItem metric.exe, *.bat, *.cfg
+
+      - name: Upload plugin files
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.plugin.name }}-windows-plugin
+          path: |
+            ${{ matrix.plugin.name }}/windows/metric.exe
+            ${{ matrix.plugin.name }}/windows/*.bat
+            ${{ matrix.plugin.name }}/windows/*.cfg
+          retention-days: 30
+
+      - name: Commit metric.exe
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && matrix.plugin.commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add metric.exe
+          git diff --cached --quiet
+          if ($LASTEXITCODE -eq 0) { Write-Host "metric.exe unchanged - nothing to commit"; exit 0 }
+          git commit -m "${{ matrix.plugin.name }}: update Windows metric.exe [skip ci]"
+          # Several plugins may commit at the same time -> retry with rebase
+          for ($i = 1; $i -le 3; $i++) {
+            git pull --rebase origin "${{ github.ref_name }}"
+            git push origin "HEAD:${{ github.ref_name }}"
+            if ($LASTEXITCODE -eq 0) { exit 0 }
+            Start-Sleep -Seconds (10 * $i)
+          }
+          throw "Could not push metric.exe after 3 attempts"
