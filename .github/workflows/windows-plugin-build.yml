@@ -21,11 +21,13 @@ on:
         required: false
         default: ""
 
+# Read-only by default. Only the "publish" job (push / manual run, no plugin code executed)
+# gets write access. Pull request builds can never push.
 permissions:
-  contents: write
+  contents: read
 
 # No concurrency group: every push gets its own run, so no plugin change is dropped.
-# The "Commit metric.exe" step skips a build whose plugin changed while it was running.
+# The "publish" job skips a plugin whose files changed while the build was running.
 
 env:
   # ---------- Shared by ALL plugins ----------
@@ -159,7 +161,7 @@ jobs:
           echo "count=$count" >> "$GITHUB_OUTPUT"
 
   # ===============================================================
-  # Job 2: build, test, upload and (after merge) commit each plugin
+  # Job 2: build, test and upload each plugin (read-only: never pushes anything)
   # ===============================================================
   build:
     name: Build ${{ matrix.plugin }}
@@ -170,8 +172,8 @@ jobs:
       fail-fast: false
       matrix:
         plugin: ${{ fromJSON(needs.select.outputs.plugins) }}
-    env:
-      COMMIT_LIST: ${{ needs.select.outputs.commit }}
+    permissions:
+      contents: read
     defaults:
       run:
         shell: pwsh
@@ -180,6 +182,8 @@ jobs:
     steps:
       - name: Check out code
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false        # no git token left on disk while plugin code runs
 
       # Read this plugin's settings from the PLUGINS list and make them available
       # to the next steps as P_* environment variables.
@@ -190,7 +194,6 @@ jobs:
           $p = ($env:PLUGINS | ConvertFrom-Json) | Where-Object { $_.name -eq $n }
           if (-not $p) { throw "'$n' is not in the PLUGINS list" }
           function Get-Val($value, $default) { if ($null -ne $value -and "$value" -ne "") { "$value" } else { $default } }
-          $commit = if ((" " + $env:COMMIT_LIST + " ") -like "* $n *") { "true" } else { "false" }
           @(
             "P_SCRIPT=$($p.script)"
             "P_WRAPPER=$(Get-Val $p.wrapper 'bat')"
@@ -200,9 +203,8 @@ jobs:
             "P_EXTRA_ARGS=$(Get-Val $p.extra_args '')"
             "P_SCAN_PYZ=$(Get-Val $p.scan_pyz '')"
             "P_FAIL_IF=$(Get-Val $p.fail_if_msg_contains '')"
-            "P_COMMIT=$commit"
           ) | Add-Content $env:GITHUB_ENV
-          Write-Host "Settings for $n loaded (commit after merge: $commit)"
+          Write-Host "Settings for $n loaded"
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -226,7 +228,6 @@ jobs:
           Write-Host "Packages   : $env:P_PACKAGES"
           Write-Host "Test args  : $env:P_TEST_ARGS"
           Write-Host "Extra args : $env:P_EXTRA_ARGS"
-          Write-Host "Commit     : $env:P_COMMIT"
 
       - name: Install dependencies
         run: |
@@ -355,37 +356,74 @@ jobs:
             ${{ matrix.plugin }}/windows/${{ matrix.plugin }}.cfg
           retention-days: 30
 
+  # ===============================================================
+  # Job 3: after a merge (push) or a manual run, commit the tested metric.exe files.
+  # One job commits all plugins in ONE commit, so parallel jobs never race each other.
+  # It only copies files that Job 2 uploaded; it never runs plugin code.
+  # ===============================================================
+  publish:
+    name: Commit metric.exe files
+    needs: [select, build]
+    if: >-
+      always() &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      needs.select.result == 'success' &&
+      needs.select.outputs.commit != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Download the built plugin files
+        uses: actions/download-artifact@v4
+        continue-on-error: true            # a plugin whose build failed has no files: it is skipped below
+        with:
+          pattern: "*-windows-plugin"
+          path: ${{ runner.temp }}/built
+
       - name: Commit metric.exe
-        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && env.P_COMMIT == 'true'
+        shell: bash
+        env:
+          COMMIT_LIST: ${{ needs.select.outputs.commit }}
         run: |
-          $n = "${{ matrix.plugin }}"
-          $branch = "${{ github.ref_name }}"
-          # Everything that goes into this plugin's metric.exe (except metric.exe itself)
-          $inputs = @(":(top)$n/*.py", ":(top)$n/*.pyz", ":(top)$n/windows",
-                      ":(top,exclude)$n/windows/metric.exe", ":(top).github/workflows/windows-plugin-build.yml")
+          set -uo pipefail
+          branch="$GITHUB_REF_NAME"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add metric.exe
-          git diff --cached --quiet
-          if ($LASTEXITCODE -eq 0) { Write-Host "metric.exe unchanged - nothing to commit"; exit 0 }
-          git commit -m "${n}: update Windows metric.exe [skip ci]"
-          for ($i = 1; $i -le 3; $i++) {
-            git fetch origin $branch
-            # If this plugin or the workflow changed after this run started, a newer run
-            # builds it: never publish an old exe next to newer sources.
-            git diff --quiet $env:GITHUB_SHA FETCH_HEAD -- @inputs
-            if ($LASTEXITCODE -ne 0) {
-              Write-Host "::warning::$n changed after this build started - skipping; the newer run publishes metric.exe"
-              exit 0
-            }
-            git rebase FETCH_HEAD
-            if ($LASTEXITCODE -ne 0) {
-              git rebase --abort
-              Write-Host "::warning::metric.exe of $n was already updated by another run - skipping"
-              exit 0
-            }
-            git push origin "HEAD:$branch"
-            if ($LASTEXITCODE -eq 0) { exit 0 }
-            Start-Sleep -Seconds (10 * $i)
-          }
-          throw "Could not push metric.exe after 3 attempts"
+
+          for attempt in 1 2 3 4 5; do
+            # Always start again from the newest state of the branch
+            git fetch --quiet origin "$branch" || exit 1
+            git reset --quiet --hard FETCH_HEAD
+            published=""
+            for p in $COMMIT_LIST; do
+              exe="$RUNNER_TEMP/built/$p-windows-plugin/metric.exe"
+              if [ ! -f "$exe" ]; then
+                echo "::warning::$p: no tested metric.exe (its build failed) - not committed"
+                continue
+              fi
+              # If this plugin or the workflow changed after this run started, a newer run
+              # builds it: never publish an old exe next to newer sources.
+              if ! git diff --quiet "$GITHUB_SHA" HEAD -- \
+                   ":(top)$p/*.py" ":(top)$p/*.pyz" ":(top)$p/windows" \
+                   ":(top,exclude)$p/windows/metric.exe" ":(top).github/workflows/windows-plugin-build.yml"; then
+                echo "::warning::$p changed after this build started - skipped; the newer run commits it"
+                continue
+              fi
+              cp "$exe" "$p/windows/metric.exe"
+              git add "$p/windows/metric.exe"
+              published="$published $p"
+            done
+            if git diff --cached --quiet; then
+              echo "Nothing new to commit"; exit 0
+            fi
+            git commit --quiet -m "Update Windows metric.exe:$published [skip ci]"
+            if git push origin "HEAD:$branch"; then
+              echo "Committed metric.exe for:$published"; exit 0
+            fi
+            echo "Branch moved while publishing - retrying ($attempt/5)"
+            sleep $((5 * attempt))
+          done
+          echo "::error::Could not push metric.exe after 5 attempts"; exit 1

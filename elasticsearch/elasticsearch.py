@@ -15,7 +15,7 @@ from requests.auth import HTTPBasicAuth
 urllib3.disable_warnings()
 warnings.filterwarnings("ignore")
 
-PLUGIN_VERSION = 2
+PLUGIN_VERSION = 1
 HEARTBEAT = True
 
 ELASTICSEARCH_SLOW_LOG_LOG_TYPE_NAME = "Elasticsearch Slow Log"
