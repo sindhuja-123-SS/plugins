@@ -161,6 +161,44 @@ cluster_health_node_availability_metrics = {
     "Active shards percent": ("active_shards_percent_as_number"),
 }
 
+# Columns of the per-node "Nodes" table, with their units (None = plain number).
+# "name" and "status" are added to every row, so this makes 15 columns in total,
+# which is the Site24x7 limit for one table.
+NODE_COLUMNS = {
+    "time_spent_on_queries": None,
+    "queries_in_progress": None,
+    "number_of_fetches": None,
+    "documents_indexed": None,
+    "cpu_used": "%",
+    "os_memory_used": "%",
+    "jvm_heap_used": "%",
+    "jvm_gc_old_time": "ms",
+    "disk_used": "%",
+    "disk_read": "KB",
+    "disk_write": "KB",
+    "network_received": "bytes",
+    "network_sent": "bytes",
+}
+
+# Elasticsearch only gives running totals (since the node started) for these.
+# The plugin reports how much they grew since the previous run.
+NODE_COUNTERS = {
+    "jvm_gc_old_time": ("jvm", "gc", "collectors", "old", "collection_time_in_millis"),
+    "disk_read": ("fs", "io_stats", "total", "read_kilobytes"),  # Linux nodes only
+    "disk_write": ("fs", "io_stats", "total", "write_kilobytes"),  # Linux nodes only
+    "network_received": ("transport", "rx_size_in_bytes"),
+    "network_sent": ("transport", "tx_size_in_bytes"),
+}
+
+
+def get_path(data, path):
+    """Return data[path[0]][path[1]]... or None when any part is missing."""
+    for key in path:
+        if not isinstance(data, dict) or key not in data:
+            return None
+        data = data[key]
+    return data
+
 
 class esk:
     def __init__(self, args):
@@ -180,6 +218,7 @@ class esk:
         self.logfilepath = args.elasticsearch_slow_log_file_path
         self.node_metrics = {}
         self.index_metrics = {}
+        self.node_counters = {}
 
         # reuse one TCP (and TLS, if applicable) connection across the
         # get_all / find_master / cluster-health calls instead of opening
@@ -262,12 +301,14 @@ class esk:
                 self.dictCounterValues = full_data.get("counter", {})
                 self.node_metrics = full_data.get("node_metrics", {})
                 self.index_metrics = full_data.get("index_metrics", {})
+                self.node_counters = full_data.get("node_counters", {})
 
     def updateCounterValues(self, dict_valuesToUpdate):
         full_data = {
             "counter": dict_valuesToUpdate,
             "node_metrics": self.node_metrics,
             "index_metrics": self.index_metrics,
+            "node_counters": self.node_counters,
         }
         with open(counterFilePath, "w") as f:
             json.dump(full_data, f, indent=4)
@@ -473,102 +514,92 @@ class esk:
             self.maindata["status"] = 0
             return False
 
+    def node_row(self, node_name, node_data):
+        """Build one row of the Nodes table for a node that is up."""
+        row = {
+            "name": node_name,
+            "time_spent_on_queries": node_data["indices"]["search"][
+                "query_time_in_millis"
+            ],
+            "queries_in_progress": node_data["indices"]["search"]["query_current"],
+            "number_of_fetches": node_data["indices"]["search"]["fetch_total"],
+            "documents_indexed": node_data["indices"]["indexing"]["index_total"],
+            "cpu_used": node_data["os"]["cpu"]["percent"],
+            "status": 1,
+        }
+
+        # Values that can be reported as they are. A missing value is left out.
+        gauges = {
+            "os_memory_used": get_path(node_data, ("os", "mem", "used_percent")),
+            "jvm_heap_used": get_path(node_data, ("jvm", "mem", "heap_used_percent")),
+        }
+        total = get_path(node_data, ("fs", "total", "total_in_bytes"))
+        available = get_path(node_data, ("fs", "total", "available_in_bytes"))
+        if total and available is not None:
+            gauges["disk_used"] = round((total - available) * 100.0 / total, 2)
+        row.update({k: v for k, v in gauges.items() if v is not None})
+
+        # Running totals: report the growth since the previous run (0 on the first run).
+        previous = self.node_counters.get(node_name, {})
+        current = {}
+        for column, path in NODE_COUNTERS.items():
+            value = get_path(node_data, path)
+            if value is None:
+                continue
+            current[column] = value
+            before = previous.get(column, value)
+            # A smaller value means the node restarted and began counting from 0.
+            row[column] = value - before if value >= before else value
+        self.node_counters[node_name] = current
+        return row
+
     def all_node_metrics(self, nodesdata):
         try:
             chunk_size = 25
-            existing_chunks = self.node_metrics.copy()
-            current_nodes_flat = []
+            known_nodes = []
             for chunk in sorted(
-                existing_chunks.keys(), key=lambda x: int(x.split("_")[-1])
+                self.node_metrics.keys(), key=lambda x: int(x.split("_")[-1])
             ):
-                current_nodes_flat.extend(existing_chunks[chunk])
+                known_nodes.extend(self.node_metrics[chunk])
 
-            current_api_nodes = {v["name"]: v for k, v in nodesdata.items()}
+            live_rows = {
+                v["name"]: self.node_row(v["name"], v) for v in nodesdata.values()
+            }
+            # Only columns that at least one live node reports
+            columns = [
+                c for c in NODE_COLUMNS if any(c in r for r in live_rows.values())
+            ]
 
-            new_chunks = []
-            buffer = []
-            for node_name in current_nodes_flat:
-                if node_name in current_api_nodes:
-                    node_data = current_api_nodes[node_name]
-                    buffer.append(
-                        {
-                            "name": node_name,
-                            "time_spent_on_queries": node_data["indices"]["search"][
-                                "query_time_in_millis"
-                            ],
-                            "queries_in_progress": node_data["indices"]["search"][
-                                "query_current"
-                            ],
-                            "number_of_fetches": node_data["indices"]["search"][
-                                "fetch_total"
-                            ],
-                            "documents_indexed": node_data["indices"]["indexing"][
-                                "index_total"
-                            ],
-                            "cpu_used": node_data["os"]["cpu"]["percent"],
-                            "status": 1,
-                        }
-                    )
-                else:
-                    buffer.append(
-                        {
-                            "name": node_name,
-                            "time_spent_on_queries": 0,
-                            "queries_in_progress": 0,
-                            "number_of_fetches": 0,
-                            "documents_indexed": 0,
-                            "cpu_used": 0,
-                            "status": 0,
-                        }
-                    )
-                if len(buffer) == chunk_size:
-                    new_chunks.append(buffer)
-                    buffer = []
-            if buffer:
-                new_chunks.append(buffer)
-
-            new_node_names = set(current_api_nodes.keys()) - set(current_nodes_flat)
-            for new_node_name in sorted(new_node_names):
-                node_data = current_api_nodes[new_node_name]
-                node_info = {
-                    "name": new_node_name,
-                    "time_spent_on_queries": node_data["indices"]["search"][
-                        "query_time_in_millis"
-                    ],
-                    "queries_in_progress": node_data["indices"]["search"][
-                        "query_current"
-                    ],
-                    "number_of_fetches": node_data["indices"]["search"]["fetch_total"],
-                    "documents_indexed": node_data["indices"]["indexing"][
-                        "index_total"
-                    ],
-                    "cpu_used": node_data["os"]["cpu"]["percent"],
-                    "status": 1,
-                }
-                if new_chunks and len(new_chunks[-1]) < chunk_size:
-                    new_chunks[-1].append(node_info)
-                else:
-                    new_chunks.append([node_info])
+            # Known nodes keep their position; new nodes are added at the end.
+            # A known node missing from the API response is reported as down.
+            all_rows = []
+            for node_name in known_nodes + sorted(set(live_rows) - set(known_nodes)):
+                row = live_rows.get(node_name)
+                if row is None:
+                    row = {"name": node_name, "status": 0}
+                    row.update({c: 0 for c in columns})
+                all_rows.append(row)
 
             tablist_keys = []
             self.node_metrics = {}
-            for idx, chunk_data in enumerate(new_chunks):
-                key = f"node_metrics_{idx + 1}"
+            for start in range(0, len(all_rows), chunk_size):
+                chunk_data = all_rows[start : start + chunk_size]
+                chunk_num = start // chunk_size + 1
+                key = f"node_metrics_{chunk_num}"
                 self.maindata[key] = []
-                for node in chunk_data:
-                    renamed_node = {
-                        "name": node["name"],
-                        f"time_spent_on_queries_{idx + 1}": node[
-                            "time_spent_on_queries"
-                        ],
-                        f"queries_in_progress_{idx + 1}": node["queries_in_progress"],
-                        f"number_of_fetches_{idx + 1}": node["number_of_fetches"],
-                        f"documents_indexed_{idx + 1}": node["documents_indexed"],
-                        f"cpu_used_{idx + 1}": node["cpu_used"],
-                        f"status": node["status"],
-                    }
+                for row in chunk_data:
+                    renamed_node = {"name": row["name"]}
+                    for column in columns:
+                        if column in row:
+                            renamed_node[f"{column}_{chunk_num}"] = row[column]
+                    renamed_node["status"] = row["status"]
                     self.maindata[key].append(renamed_node)
-                self.node_metrics[key] = [n["name"] for n in chunk_data]
+                self.maindata["units"][key] = {
+                    f"{c}_{chunk_num}": NODE_COLUMNS[c]
+                    for c in columns
+                    if NODE_COLUMNS[c] and any(c in row for row in chunk_data)
+                }
+                self.node_metrics[key] = [row["name"] for row in chunk_data]
                 tablist_keys.append(key)
 
             self.updateCounterValues(self.dictCounterValues)

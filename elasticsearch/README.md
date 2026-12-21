@@ -205,6 +205,14 @@ The agent will automatically execute the plugin within five minutes and user can
 | number_of_fetches         | Number of fetch operations on this node.                               |
 | documents_indexed         | Number of documents indexed on this node.                              |
 | cpu_used                  | CPU usage percentage of this node.                                     |
+| os_memory_used            | Percentage of system memory used on this node.                         |
+| jvm_heap_used             | Percentage of JVM heap used on this node.                              |
+| jvm_gc_old_time           | Old generation garbage collection time since the previous run (in ms). |
+| disk_used                 | Percentage of disk space used on this node.                            |
+| disk_read                 | Data read from disk since the previous run (in KB, Linux nodes only).  |
+| disk_write                | Data written to disk since the previous run (in KB, Linux nodes only). |
+| network_received          | Bytes received from other nodes since the previous run.                |
+| network_sent              | Bytes sent to other nodes since the previous run.                      |
 
 
 ## Sample images
