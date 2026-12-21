@@ -24,10 +24,8 @@ on:
 permissions:
   contents: write
 
-# Never run two builds of the same branch at the same time
-concurrency:
-  group: windows-plugins-${{ github.ref }}
-  cancel-in-progress: false
+# No concurrency group: every push gets its own run, so no plugin change is dropped.
+# The "Commit metric.exe" step skips a build whose plugin changed while it was running.
 
 env:
   # ---------- Shared by ALL plugins ----------
@@ -360,16 +358,33 @@ jobs:
       - name: Commit metric.exe
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && env.P_COMMIT == 'true'
         run: |
+          $n = "${{ matrix.plugin }}"
+          $branch = "${{ github.ref_name }}"
+          # Everything that goes into this plugin's metric.exe (except metric.exe itself)
+          $inputs = @(":(top)$n/*.py", ":(top)$n/*.pyz", ":(top)$n/windows",
+                      ":(top,exclude)$n/windows/metric.exe", ":(top).github/workflows/windows-plugin-build.yml")
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add metric.exe
           git diff --cached --quiet
           if ($LASTEXITCODE -eq 0) { Write-Host "metric.exe unchanged - nothing to commit"; exit 0 }
-          git commit -m "${{ matrix.plugin }}: update Windows metric.exe [skip ci]"
-          # Several plugins may commit at the same time -> retry with rebase
+          git commit -m "${n}: update Windows metric.exe [skip ci]"
           for ($i = 1; $i -le 3; $i++) {
-            git pull --rebase origin "${{ github.ref_name }}"
-            git push origin "HEAD:${{ github.ref_name }}"
+            git fetch origin $branch
+            # If this plugin or the workflow changed after this run started, a newer run
+            # builds it: never publish an old exe next to newer sources.
+            git diff --quiet $env:GITHUB_SHA FETCH_HEAD -- @inputs
+            if ($LASTEXITCODE -ne 0) {
+              Write-Host "::warning::$n changed after this build started - skipping; the newer run publishes metric.exe"
+              exit 0
+            }
+            git rebase FETCH_HEAD
+            if ($LASTEXITCODE -ne 0) {
+              git rebase --abort
+              Write-Host "::warning::metric.exe of $n was already updated by another run - skipping"
+              exit 0
+            }
+            git push origin "HEAD:$branch"
             if ($LASTEXITCODE -eq 0) { exit 0 }
             Start-Sleep -Seconds (10 * $i)
           }
