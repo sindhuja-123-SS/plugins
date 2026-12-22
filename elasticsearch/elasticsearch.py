@@ -220,6 +220,13 @@ NODE_TABLES = [
     ]),
 ]
 
+def column_name(label, table_number):
+    """Dashboard column name. The first table uses the plain name ("Memory Used");
+    with more than 25 nodes or indices, the extra tables add their number
+    ("Memory Used 2"), because Site24x7 needs different names in each table."""
+    return label if table_number == 1 else f"{label} {table_number}"
+
+
 def get_path(data, path):
     """Return data[path[0]][path[1]]... or None when any part is missing."""
     for key in path:
@@ -620,11 +627,11 @@ class esk:
                         row = live_rows.get(node_name, {"name": node_name, "status": 0})
                         entry = {"name": node_name}
                         for col, label, _unit, _path, _kind in columns:
-                            entry[f"{label}_{n}"] = row.get(col, 0)
+                            entry[column_name(label, n)] = row.get(col, 0)
                         entry["status"] = row["status"]
                         self.maindata[key].append(entry)
                     self.maindata["units"][key] = {
-                        f"{label}_{n}": unit for _c, label, unit, _p, _k in columns if unit
+                        column_name(label, n): unit for _c, label, unit, _p, _k in columns if unit
                     }
                     table_keys.append(key)
                 self.maindata["tabs"][title] = {"order": order, "tablist": table_keys}
@@ -744,22 +751,24 @@ class esk:
                 for index_entry in chunk_data:
                     renamed_index = {
                         "name": index_entry["name"],
-                        f"primaries_store_size_{chunk_num}": index_entry[
+                        column_name("Primary Store Size", chunk_num): index_entry[
                             "primaries_store_size"
                         ],
-                        f"total_store_size_{chunk_num}": index_entry[
+                        column_name("Total Store Size", chunk_num): index_entry[
                             "total_store_size"
                         ],
-                        f"docs_count_{chunk_num}": index_entry["docs_count"],
-                        f"docs_deleted_{chunk_num}": index_entry["docs_deleted"],
-                        f"status": index_entry["status"],
+                        column_name("Docs Count", chunk_num): index_entry["docs_count"],
+                        column_name("Docs Deleted", chunk_num): index_entry[
+                            "docs_deleted"
+                        ],
+                        "status": index_entry["status"],
                     }
                     self.maindata[key].append(renamed_index)
                 # units are keyed per-chunk since the number of index_metrics_N
                 # tables is only known once the indices are actually chunked
                 self.maindata["units"][key] = {
-                    f"primaries_store_size_{chunk_num}": "bytes",
-                    f"total_store_size_{chunk_num}": "bytes",
+                    column_name("Primary Store Size", chunk_num): "bytes",
+                    column_name("Total Store Size", chunk_num): "bytes",
                 }
                 self.index_metrics[key] = [n["name"] for n in chunk_data]
                 tablist_keys.append(key)
