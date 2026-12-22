@@ -165,7 +165,7 @@ cluster_health_node_availability_metrics = {
 # "name" and "status" are added to every row, so this makes 15 columns in total,
 # which is the Site24x7 limit for one table.
 NODE_COLUMNS = {
-    "time_spent_on_queries": None,
+    "time_spent_on_queries": "ms",
     "queries_in_progress": None,
     "number_of_fetches": None,
     "documents_indexed": None,
@@ -178,6 +178,22 @@ NODE_COLUMNS = {
     "disk_write": "KB",
     "network_received": "bytes",
     "network_sent": "bytes",
+}
+# Column names shown on the Site24x7 dashboard (the table number is added at the end).
+NODE_LABELS = {
+    "time_spent_on_queries": "Query Time",
+    "queries_in_progress": "Active Queries",
+    "number_of_fetches": "Total Fetches",
+    "documents_indexed": "Docs Indexed",
+    "cpu_used": "CPU Used",
+    "os_memory_used": "Memory Used",
+    "jvm_heap_used": "JVM Heap Used",
+    "jvm_gc_old_time": "GC Time",
+    "disk_used": "Disk Used",
+    "disk_read": "Disk Read",
+    "disk_write": "Disk Written",
+    "network_received": "Network Received",
+    "network_sent": "Network Sent",
 }
 
 # Elasticsearch only gives running totals (since the node started) for these.
@@ -591,11 +607,11 @@ class esk:
                     renamed_node = {"name": row["name"]}
                     for column in columns:
                         if column in row:
-                            renamed_node[f"{column}_{chunk_num}"] = row[column]
+                            renamed_node[f"{NODE_LABELS[column]}_{chunk_num}"] = row[column]
                     renamed_node["status"] = row["status"]
                     self.maindata[key].append(renamed_node)
                 self.maindata["units"][key] = {
-                    f"{c}_{chunk_num}": NODE_COLUMNS[c]
+                    f"{NODE_LABELS[c]}_{chunk_num}": NODE_COLUMNS[c]
                     for c in columns
                     if NODE_COLUMNS[c] and any(c in row for row in chunk_data)
                 }
