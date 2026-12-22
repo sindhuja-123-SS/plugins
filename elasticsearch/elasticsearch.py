@@ -161,51 +161,64 @@ cluster_health_node_availability_metrics = {
     "Active shards percent": ("active_shards_percent_as_number"),
 }
 
-# Columns of the per-node "Nodes" table, with their units (None = plain number).
-# "name" and "status" are added to every row, so this makes 15 columns in total,
-# which is the Site24x7 limit for one table.
-NODE_COLUMNS = {
-    "time_spent_on_queries": "ms",
-    "queries_in_progress": None,
-    "number_of_fetches": None,
-    "documents_indexed": None,
-    "cpu_used": "%",
-    "os_memory_used": "%",
-    "jvm_heap_used": "%",
-    "jvm_gc_old_time": "ms",
-    "disk_used": "%",
-    "disk_read": "KB",
-    "disk_write": "KB",
-    "network_received": "bytes",
-    "network_sent": "bytes",
-}
-# Column names shown on the Site24x7 dashboard (the table number is added at the end).
-NODE_LABELS = {
-    "time_spent_on_queries": "Query Time",
-    "queries_in_progress": "Active Queries",
-    "number_of_fetches": "Total Fetches",
-    "documents_indexed": "Docs Indexed",
-    "cpu_used": "CPU Used",
-    "os_memory_used": "Memory Used",
-    "jvm_heap_used": "JVM Heap Used",
-    "jvm_gc_old_time": "GC Time",
-    "disk_used": "Disk Used",
-    "disk_read": "Disk Read",
-    "disk_write": "Disk Written",
-    "network_received": "Network Received",
-    "network_sent": "Network Sent",
-}
-
-# Elasticsearch only gives running totals (since the node started) for these.
-# The plugin reports how much they grew since the previous run.
-NODE_COUNTERS = {
-    "jvm_gc_old_time": ("jvm", "gc", "collectors", "old", "collection_time_in_millis"),
-    "disk_read": ("fs", "io_stats", "total", "read_kilobytes"),  # Linux nodes only
-    "disk_write": ("fs", "io_stats", "total", "write_kilobytes"),  # Linux nodes only
-    "network_received": ("transport", "rx_size_in_bytes"),
-    "network_sent": ("transport", "tx_size_in_bytes"),
-}
-
+# Per-node tables, one per category. Site24x7 allows 15 columns per table, and
+# "name" and "status" are added to every row, so each table has at most 13 metrics.
+# Each column: (key, dashboard label, unit, path in /_nodes/stats, kind)
+#   kind "value"   = reported as it is
+#   kind "change"  = running total, reported as the growth since the previous run
+#   kind "percent" = calculated from two values, see node_row()
+NODE_TABLES = [
+    ("node_performance", "Node Performance", [
+        ("cpu_used", "CPU Used", "%", ("os", "cpu", "percent"), "value"),
+        ("load_1m", "Load Average 1m", None, ("os", "cpu", "load_average", "1m"), "value"),
+        ("queries_in_progress", "Active Queries", None, ("indices", "search", "query_current"), "value"),
+        ("time_spent_on_queries", "Query Time", "ms", ("indices", "search", "query_time_in_millis"), "value"),
+        ("number_of_fetches", "Total Fetches", None, ("indices", "search", "fetch_total"), "value"),
+        ("documents_indexed", "Docs Indexed", None, ("indices", "indexing", "index_total"), "value"),
+        ("indexing_time", "Indexing Time", "ms", ("indices", "indexing", "index_time_in_millis"), "change"),
+        ("merge_time", "Merge Time", "ms", ("indices", "merges", "total_time_in_millis"), "change"),
+        ("refresh_time", "Refresh Time", "ms", ("indices", "refresh", "total_time_in_millis"), "change"),
+        ("search_queue", "Search Queue", None, ("thread_pool", "search", "queue"), "value"),
+        ("search_rejected", "Search Rejected", None, ("thread_pool", "search", "rejected"), "change"),
+        ("write_queue", "Write Queue", None, ("thread_pool", "write", "queue"), "value"),
+        ("write_rejected", "Write Rejected", None, ("thread_pool", "write", "rejected"), "change"),
+    ]),
+    ("node_memory", "Node Memory", [
+        ("os_memory_used", "Memory Used", "%", ("os", "mem", "used_percent"), "value"),
+        ("swap_used", "Swap Used", "bytes", ("os", "swap", "used_in_bytes"), "value"),
+        ("jvm_heap_used", "JVM Heap Used", "%", ("jvm", "mem", "heap_used_percent"), "value"),
+        ("jvm_heap_used_bytes", "JVM Heap Used Size", "bytes", ("jvm", "mem", "heap_used_in_bytes"), "value"),
+        ("jvm_heap_max", "JVM Heap Max", "bytes", ("jvm", "mem", "heap_max_in_bytes"), "value"),
+        ("jvm_non_heap_used", "Non Heap Used", "bytes", ("jvm", "mem", "non_heap_used_in_bytes"), "value"),
+        ("jvm_gc_young_count", "GC Young Count", None, ("jvm", "gc", "collectors", "young", "collection_count"), "change"),
+        ("jvm_gc_young_time", "GC Young Time", "ms", ("jvm", "gc", "collectors", "young", "collection_time_in_millis"), "change"),
+        ("jvm_gc_old_count", "GC Old Count", None, ("jvm", "gc", "collectors", "old", "collection_count"), "change"),
+        ("jvm_gc_old_time", "GC Time", "ms", ("jvm", "gc", "collectors", "old", "collection_time_in_millis"), "change"),
+        ("fielddata_memory", "Field Data Memory", "bytes", ("indices", "fielddata", "memory_size_in_bytes"), "value"),
+        ("query_cache_memory", "Query Cache Memory", "bytes", ("indices", "query_cache", "memory_size_in_bytes"), "value"),
+        ("breaker_tripped", "Breaker Trips", None, ("breakers", "parent", "tripped"), "change"),
+    ]),
+    ("node_disk_io", "Node Disk I/O", [
+        ("disk_used", "Disk Used", "%", None, "percent"),
+        ("disk_total", "Disk Total", "bytes", ("fs", "total", "total_in_bytes"), "value"),
+        ("disk_available", "Disk Available", "bytes", ("fs", "total", "available_in_bytes"), "value"),
+        ("disk_read", "Disk Read", "KB", ("fs", "io_stats", "total", "read_kilobytes"), "change"),
+        ("disk_write", "Disk Written", "KB", ("fs", "io_stats", "total", "write_kilobytes"), "change"),
+        ("disk_read_ops", "Disk Read Ops", None, ("fs", "io_stats", "total", "read_operations"), "change"),
+        ("disk_write_ops", "Disk Write Ops", None, ("fs", "io_stats", "total", "write_operations"), "change"),
+        ("store_size", "Store Size", "bytes", ("indices", "store", "size_in_bytes"), "value"),
+        ("open_files", "Open Files Used", "%", None, "percent"),
+    ]),
+    ("node_network_io", "Node Network I/O", [
+        ("network_received", "Network Received", "bytes", ("transport", "rx_size_in_bytes"), "change"),
+        ("network_sent", "Network Sent", "bytes", ("transport", "tx_size_in_bytes"), "change"),
+        ("network_rx_count", "Packets Received", None, ("transport", "rx_count"), "change"),
+        ("network_tx_count", "Packets Sent", None, ("transport", "tx_count"), "change"),
+        ("transport_open", "Transport Connections", None, ("transport", "server_open"), "value"),
+        ("http_open", "HTTP Connections", None, ("http", "current_open"), "value"),
+        ("http_opened", "HTTP Connections Opened", None, ("http", "total_opened"), "change"),
+    ]),
+]
 
 def get_path(data, path):
     """Return data[path[0]][path[1]]... or None when any part is missing."""
@@ -531,43 +544,41 @@ class esk:
             return False
 
     def node_row(self, node_name, node_data):
-        """Build one row of the Nodes table for a node that is up."""
-        row = {
-            "name": node_name,
-            "time_spent_on_queries": node_data["indices"]["search"][
-                "query_time_in_millis"
-            ],
-            "queries_in_progress": node_data["indices"]["search"]["query_current"],
-            "number_of_fetches": node_data["indices"]["search"]["fetch_total"],
-            "documents_indexed": node_data["indices"]["indexing"]["index_total"],
-            "cpu_used": node_data["os"]["cpu"]["percent"],
-            "status": 1,
-        }
-
-        # Values that can be reported as they are. A missing value is left out.
-        gauges = {
-            "os_memory_used": get_path(node_data, ("os", "mem", "used_percent")),
-            "jvm_heap_used": get_path(node_data, ("jvm", "mem", "heap_used_percent")),
-        }
-        total = get_path(node_data, ("fs", "total", "total_in_bytes"))
-        available = get_path(node_data, ("fs", "total", "available_in_bytes"))
-        if total and available is not None:
-            gauges["disk_used"] = round((total - available) * 100.0 / total, 2)
-        row.update({k: v for k, v in gauges.items() if v is not None})
-
-        # Running totals: report the growth since the previous run (0 on the first run).
+        """Read every column of every node table for one node that is up."""
+        row = {"name": node_name, "status": 1}
         previous = self.node_counters.get(node_name, {})
         current = {}
-        for column, path in NODE_COUNTERS.items():
-            value = get_path(node_data, path)
-            if value is None:
-                continue
-            current[column] = value
-            before = previous.get(column, value)
-            # A smaller value means the node restarted and began counting from 0.
-            row[column] = value - before if value >= before else value
+        for _table, _title, columns in NODE_TABLES:
+            for key, _label, _unit, path, kind in columns:
+                if kind == "percent":
+                    value = self.node_percent(key, node_data)
+                    if value is not None:
+                        row[key] = value
+                    continue
+                value = get_path(node_data, path)
+                if value is None:
+                    continue  # not reported by this node (for example disk I/O on Windows)
+                if kind == "change":
+                    current[key] = value
+                    before = previous.get(key, value)
+                    # A smaller value means the node restarted and began counting from 0.
+                    value = value - before if value >= before else value
+                row[key] = value
         self.node_counters[node_name] = current
         return row
+
+    def node_percent(self, key, node_data):
+        """Columns calculated from two values. None when a value is missing."""
+        if key == "disk_used":
+            total = get_path(node_data, ("fs", "total", "total_in_bytes"))
+            free = get_path(node_data, ("fs", "total", "available_in_bytes"))
+        else:  # open_files
+            used = get_path(node_data, ("process", "open_file_descriptors"))
+            total = get_path(node_data, ("process", "max_file_descriptors"))
+            free = None if used is None or total is None else total - used
+        if not total or free is None:
+            return None
+        return round((total - free) * 100.0 / total, 2)
 
     def all_node_metrics(self, nodesdata):
         try:
@@ -581,49 +592,46 @@ class esk:
             live_rows = {
                 v["name"]: self.node_row(v["name"], v) for v in nodesdata.values()
             }
-            # Only columns that at least one live node reports
-            columns = [
-                c for c in NODE_COLUMNS if any(c in r for r in live_rows.values())
-            ]
 
             # Known nodes keep their position; new nodes are added at the end.
             # A known node missing from the API response is reported as down.
-            all_rows = []
-            for node_name in known_nodes + sorted(set(live_rows) - set(known_nodes)):
-                row = live_rows.get(node_name)
-                if row is None:
-                    row = {"name": node_name, "status": 0}
-                    row.update({c: 0 for c in columns})
-                all_rows.append(row)
-
-            tablist_keys = []
-            self.node_metrics = {}
-            for start in range(0, len(all_rows), chunk_size):
-                chunk_data = all_rows[start : start + chunk_size]
-                chunk_num = start // chunk_size + 1
-                key = f"node_metrics_{chunk_num}"
-                self.maindata[key] = []
-                for row in chunk_data:
-                    renamed_node = {"name": row["name"]}
-                    for column in columns:
-                        if column in row:
-                            renamed_node[f"{NODE_LABELS[column]}_{chunk_num}"] = row[column]
-                    renamed_node["status"] = row["status"]
-                    self.maindata[key].append(renamed_node)
-                self.maindata["units"][key] = {
-                    f"{NODE_LABELS[c]}_{chunk_num}": NODE_COLUMNS[c]
-                    for c in columns
-                    if NODE_COLUMNS[c] and any(c in row for row in chunk_data)
-                }
-                self.node_metrics[key] = [row["name"] for row in chunk_data]
-                tablist_keys.append(key)
-
-            self.updateCounterValues(self.dictCounterValues)
+            all_names = known_nodes + sorted(set(live_rows) - set(known_nodes))
+            chunks = [
+                all_names[i : i + chunk_size]
+                for i in range(0, len(all_names), chunk_size)
+            ]
+            self.node_metrics = {
+                f"node_metrics_{n + 1}": names for n, names in enumerate(chunks)
+            }
 
             if "tabs" not in self.maindata:
                 self.maindata["tabs"] = {}
-            self.maindata["tabs"]["Nodes"] = {"order": 4, "tablist": tablist_keys}
-            self.maindata["s247config"] = {"childdiscovery": tablist_keys}
+            discovery = []
+            for order, (table, title, columns) in enumerate(NODE_TABLES, start=4):
+                # Only columns that at least one live node reports
+                columns = [
+                    c for c in columns if any(c[0] in r for r in live_rows.values())
+                ]
+                table_keys = []
+                for n, names in enumerate(chunks, start=1):
+                    key = f"{table}_{n}"
+                    self.maindata[key] = []
+                    for node_name in names:
+                        row = live_rows.get(node_name, {"name": node_name, "status": 0})
+                        entry = {"name": node_name}
+                        for col, label, _unit, _path, _kind in columns:
+                            entry[f"{label}_{n}"] = row.get(col, 0)
+                        entry["status"] = row["status"]
+                        self.maindata[key].append(entry)
+                    self.maindata["units"][key] = {
+                        f"{label}_{n}": unit for _c, label, unit, _p, _k in columns if unit
+                    }
+                    table_keys.append(key)
+                self.maindata["tabs"][title] = {"order": order, "tablist": table_keys}
+                discovery.extend(table_keys)
+
+            self.updateCounterValues(self.dictCounterValues)
+            self.maindata["s247config"] = {"childdiscovery": discovery}
             return True
         except Exception as e:
             self.maindata["msg"] = str(e)
@@ -760,7 +768,7 @@ class esk:
 
             if "tabs" not in self.maindata:
                 self.maindata["tabs"] = {}
-            self.maindata["tabs"]["Indices"] = {"order": 5, "tablist": tablist_keys}
+            self.maindata["tabs"]["Indices"] = {"order": 8, "tablist": tablist_keys}
             if "s247config" not in self.maindata:
                 self.maindata["s247config"] = {"childdiscovery": []}
             self.maindata["s247config"]["childdiscovery"].extend(tablist_keys)
