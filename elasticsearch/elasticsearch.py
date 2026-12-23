@@ -161,6 +161,134 @@ cluster_health_node_availability_metrics = {
     "Active shards percent": ("active_shards_percent_as_number"),
 }
 
+# Per-node tables, all shown in the "Nodes" tab. They follow the node tabs of ManageEngine Applications Manager
+# (Overview, Memory Details, I/O Details, Thread Pools, Network).
+# Site24x7 allows 15 columns per table, and "name" and "status" are added to every
+# row, so each table has at most 13 metrics.
+#
+# Each column: (key, dashboard label, unit, kind, source)
+#   "value"   source = path          reported as it is
+#   "free"    source = path          100 minus the percentage at path
+#   "change"  source = [paths]       running total(s): growth since the previous run
+#   "kb"      source = path          like "change", converted from bytes to KB
+#   "average" source = (time, count) time per operation since the previous run (ms)
+#   "rate"    source = path          per second since the previous run
+#   "percent" source = (used, total) used / total * 100
+#   "used"    source = (free, total) (total - free) / total * 100
+SEARCH = ("indices", "search")
+NODE_TABLES = [
+    ("node_overview", "Node Overview", [
+        ("cpu_used", "CPU Used", "%", "value", ("os", "cpu", "percent")),
+        ("load_1m", "Load Average 1m", None, "value", ("os", "cpu", "load_average", "1m")),
+        ("load_5m", "Load Average 5m", None, "value", ("os", "cpu", "load_average", "5m")),
+        ("load_15m", "Load Average 15m", None, "value", ("os", "cpu", "load_average", "15m")),
+        ("avg_query_time", "Avg Query Time", "ms", "average",
+         (SEARCH + ("query_time_in_millis",), SEARCH + ("query_total",))),
+        ("avg_fetch_time", "Avg Fetch Time", "ms", "average",
+         (SEARCH + ("fetch_time_in_millis",), SEARCH + ("fetch_total",))),
+        ("avg_index_time", "Avg Index Time", "ms", "average",
+         (("indices", "indexing", "index_time_in_millis"), ("indices", "indexing", "index_total"))),
+        ("avg_delete_time", "Avg Delete Time", "ms", "average",
+         (("indices", "indexing", "delete_time_in_millis"), ("indices", "indexing", "delete_total"))),
+        ("avg_get_time", "Avg Get Time", "ms", "average",
+         (("indices", "get", "time_in_millis"), ("indices", "get", "total"))),
+        ("avg_merge_time", "Avg Merge Time", "ms", "average",
+         (("indices", "merges", "total_time_in_millis"), ("indices", "merges", "total"))),
+        ("avg_refresh_time", "Avg Refresh Time", "ms", "average",
+         (("indices", "refresh", "total_time_in_millis"), ("indices", "refresh", "total"))),
+        ("avg_flush_time", "Avg Flush Time", "ms", "average",
+         (("indices", "flush", "total_time_in_millis"), ("indices", "flush", "total"))),
+        ("indexing_rate", "Indexing Rate", "docs/sec", "rate", ("indices", "indexing", "index_total")),
+    ]),
+    ("node_memory", "Node Memory", [
+        ("os_memory_used", "Memory Used", "%", "value", ("os", "mem", "used_percent")),
+        ("swap_used", "Swap Used", "bytes", "value", ("os", "swap", "used_in_bytes")),
+        ("heap_used", "Heap Used", "%", "value", ("jvm", "mem", "heap_used_percent")),
+        ("heap_free", "Heap Free", "%", "free", ("jvm", "mem", "heap_used_percent")),
+        ("heap_used_size", "Heap Used Size", "bytes", "value", ("jvm", "mem", "heap_used_in_bytes")),
+        ("heap_max", "Heap Max", "bytes", "value", ("jvm", "mem", "heap_max_in_bytes")),
+        ("non_heap_used", "Non Heap Used", "%", "percent",
+         (("jvm", "mem", "non_heap_used_in_bytes"), ("jvm", "mem", "non_heap_committed_in_bytes"))),
+        ("gc_young_count", "GC Young Count", None, "change",
+         [("jvm", "gc", "collectors", "young", "collection_count")]),
+        ("gc_young_time", "GC Young Time", "ms", "change",
+         [("jvm", "gc", "collectors", "young", "collection_time_in_millis")]),
+        ("gc_old_count", "GC Old Count", None, "change",
+         [("jvm", "gc", "collectors", "old", "collection_count")]),
+        ("gc_old_time", "GC Old Time", "ms", "change",
+         [("jvm", "gc", "collectors", "old", "collection_time_in_millis")]),
+        ("direct_buffer", "Direct Buffer Used", "bytes", "value",
+         ("jvm", "buffer_pools", "direct", "used_in_bytes")),
+        ("mapped_buffer", "Mapped Buffer Used", "bytes", "value",
+         ("jvm", "buffer_pools", "mapped", "used_in_bytes")),
+    ]),
+    ("node_disk_io", "Node Disk I/O", [
+        ("disk_used", "Disk Used", "%", "used",
+         (("fs", "total", "available_in_bytes"), ("fs", "total", "total_in_bytes"))),
+        ("disk_available", "Disk Available", "bytes", "value", ("fs", "total", "available_in_bytes")),
+        ("disk_read_count", "Disk Read Count", None, "change", [("fs", "io_stats", "total", "read_operations")]),
+        ("disk_write_count", "Disk Write Count", None, "change", [("fs", "io_stats", "total", "write_operations")]),
+        ("disk_read_size", "Disk Read Size", "KB", "change", [("fs", "io_stats", "total", "read_kilobytes")]),
+        ("disk_write_size", "Disk Write Size", "KB", "change", [("fs", "io_stats", "total", "write_kilobytes")]),
+        ("store_size", "Store Size", "bytes", "value", ("indices", "store", "size_in_bytes")),
+        ("fielddata_size", "Field Data Cache", "bytes", "value", ("indices", "fielddata", "memory_size_in_bytes")),
+        ("query_cache_size", "Query Cache", "bytes", "value", ("indices", "query_cache", "memory_size_in_bytes")),
+        ("request_cache_size", "Request Cache", "bytes", "value", ("indices", "request_cache", "memory_size_in_bytes")),
+        ("cache_evictions", "Cache Evictions", None, "change", [
+            ("indices", "fielddata", "evictions"),
+            ("indices", "query_cache", "evictions"),
+            ("indices", "request_cache", "evictions"),
+        ]),
+        ("breaker_used", "Parent Breaker Used", "%", "percent",
+         (("breakers", "parent", "estimated_size_in_bytes"), ("breakers", "parent", "limit_size_in_bytes"))),
+        ("breaker_tripped", "Breakers Tripped", None, "change", [
+            ("breakers", name, "tripped")
+            for name in ("parent", "fielddata", "request", "in_flight_requests", "accounting")
+        ]),
+    ]),
+    ("node_thread_pools", "Node Thread Pools", [
+        ("search_active", "Search Active", None, "value", ("thread_pool", "search", "active")),
+        ("search_queue", "Search Queue", None, "value", ("thread_pool", "search", "queue")),
+        ("search_rejected", "Search Rejected", None, "change", [("thread_pool", "search", "rejected")]),
+        ("search_largest", "Search Largest", None, "value", ("thread_pool", "search", "largest")),
+        ("write_active", "Write Active", None, "value", ("thread_pool", "write", "active")),
+        ("write_queue", "Write Queue", None, "value", ("thread_pool", "write", "queue")),
+        ("write_rejected", "Write Rejected", None, "change", [("thread_pool", "write", "rejected")]),
+        ("write_largest", "Write Largest", None, "value", ("thread_pool", "write", "largest")),
+        ("get_active", "Get Active", None, "value", ("thread_pool", "get", "active")),
+        ("get_queue", "Get Queue", None, "value", ("thread_pool", "get", "queue")),
+        ("get_rejected", "Get Rejected", None, "change", [("thread_pool", "get", "rejected")]),
+        ("management_active", "Management Active", None, "value", ("thread_pool", "management", "active")),
+        ("active_queries", "Active Queries", None, "value", SEARCH + ("query_current",)),
+    ]),
+    ("node_network_io", "Node Network I/O", [
+        ("transmitted", "Transmitted", "KB", "kb", ("transport", "tx_size_in_bytes")),
+        ("received", "Received", "KB", "kb", ("transport", "rx_size_in_bytes")),
+        ("transmitted_packets", "Transmitted Packets", None, "change", [("transport", "tx_count")]),
+        ("received_packets", "Received Packets", None, "change", [("transport", "rx_count")]),
+        ("transport_connections", "Transport Connections", None, "value", ("transport", "server_open")),
+        ("http_current", "HTTP Current Conn", None, "value", ("http", "current_open")),
+        ("http_total", "HTTP Total Conn", None, "value", ("http", "total_opened")),
+        ("open_files", "Open Files Used", "%", "percent",
+         (("process", "open_file_descriptors"), ("process", "max_file_descriptors"))),
+    ]),
+]
+
+def column_name(label, table_number):
+    """Dashboard column name. The first table uses the plain name ("Memory Used");
+    with more than 25 nodes or indices, the extra tables add their number
+    ("Memory Used 2"), because Site24x7 needs different names in each table."""
+    return label if table_number == 1 else f"{label} {table_number}"
+
+
+def get_path(data, path):
+    """Return data[path[0]][path[1]]... or None when any part is missing."""
+    for key in path:
+        if not isinstance(data, dict) or key not in data:
+            return None
+        data = data[key]
+    return data
+
 
 class esk:
     def __init__(self, args):
@@ -180,6 +308,7 @@ class esk:
         self.logfilepath = args.elasticsearch_slow_log_file_path
         self.node_metrics = {}
         self.index_metrics = {}
+        self.node_counters = {}
 
         # reuse one TCP (and TLS, if applicable) connection across the
         # get_all / find_master / cluster-health calls instead of opening
@@ -262,12 +391,14 @@ class esk:
                 self.dictCounterValues = full_data.get("counter", {})
                 self.node_metrics = full_data.get("node_metrics", {})
                 self.index_metrics = full_data.get("index_metrics", {})
+                self.node_counters = full_data.get("node_counters", {})
 
     def updateCounterValues(self, dict_valuesToUpdate):
         full_data = {
             "counter": dict_valuesToUpdate,
             "node_metrics": self.node_metrics,
             "index_metrics": self.index_metrics,
+            "node_counters": self.node_counters,
         }
         with open(counterFilePath, "w") as f:
             json.dump(full_data, f, indent=4)
@@ -473,110 +604,116 @@ class esk:
             self.maindata["status"] = 0
             return False
 
+    def node_row(self, node_name, node_data):
+        """Read every column of every node table for one node that is up."""
+        row = {"name": node_name, "status": 1}
+        now = time.time()
+        previous = self.node_counters.get(node_name, {})
+        seconds = now - previous["_time"] if "_time" in previous else 0
+        current = {"_time": now}
+
+        def growth(key, path):
+            """Growth of a running total since the previous run (None if missing)."""
+            value = get_path(node_data, path)
+            if value is None:
+                return None
+            current[key] = value
+            before = previous.get(key, value)
+            # A smaller value means the node restarted and began counting from 0.
+            return value - before if value >= before else value
+
+        for _table, _title, columns in NODE_TABLES:
+            for key, _label, _unit, kind, source in columns:
+                value = None
+                if kind == "value":
+                    value = get_path(node_data, source)
+                elif kind == "free":
+                    used = get_path(node_data, source)
+                    value = None if used is None else 100 - used
+                elif kind in ("percent", "used"):
+                    first = get_path(node_data, source[0])
+                    total = get_path(node_data, source[1])
+                    if first is not None and total:
+                        used = first if kind == "percent" else total - first
+                        value = round(used * 100.0 / total, 2)
+                elif kind == "change":
+                    parts = [growth(f"{key}_{n}", path) for n, path in enumerate(source)]
+                    parts = [v for v in parts if v is not None]
+                    value = sum(parts) if parts else None
+                elif kind == "kb":
+                    grown = growth(key, source)
+                    value = None if grown is None else round(grown / 1024.0, 2)
+                elif kind == "average":
+                    spent = growth(f"{key}_time", source[0])
+                    count = growth(f"{key}_count", source[1])
+                    if spent is not None and count is not None:
+                        value = round(spent / count, 2) if count else 0
+                elif kind == "rate":
+                    grown = growth(key, source)
+                    if grown is not None:
+                        value = round(grown / seconds, 2) if seconds > 0 else 0
+                if value is not None:
+                    row[key] = value
+        self.node_counters[node_name] = current
+        return row
+
     def all_node_metrics(self, nodesdata):
         try:
             chunk_size = 25
-            existing_chunks = self.node_metrics.copy()
-            current_nodes_flat = []
+            known_nodes = []
             for chunk in sorted(
-                existing_chunks.keys(), key=lambda x: int(x.split("_")[-1])
+                self.node_metrics.keys(), key=lambda x: int(x.split("_")[-1])
             ):
-                current_nodes_flat.extend(existing_chunks[chunk])
+                known_nodes.extend(self.node_metrics[chunk])
 
-            current_api_nodes = {v["name"]: v for k, v in nodesdata.items()}
+            live_rows = {
+                v["name"]: self.node_row(v["name"], v) for v in nodesdata.values()
+            }
 
-            new_chunks = []
-            buffer = []
-            for node_name in current_nodes_flat:
-                if node_name in current_api_nodes:
-                    node_data = current_api_nodes[node_name]
-                    buffer.append(
-                        {
-                            "name": node_name,
-                            "time_spent_on_queries": node_data["indices"]["search"][
-                                "query_time_in_millis"
-                            ],
-                            "queries_in_progress": node_data["indices"]["search"][
-                                "query_current"
-                            ],
-                            "number_of_fetches": node_data["indices"]["search"][
-                                "fetch_total"
-                            ],
-                            "documents_indexed": node_data["indices"]["indexing"][
-                                "index_total"
-                            ],
-                            "cpu_used": node_data["os"]["cpu"]["percent"],
-                            "status": 1,
-                        }
-                    )
-                else:
-                    buffer.append(
-                        {
-                            "name": node_name,
-                            "time_spent_on_queries": 0,
-                            "queries_in_progress": 0,
-                            "number_of_fetches": 0,
-                            "documents_indexed": 0,
-                            "cpu_used": 0,
-                            "status": 0,
-                        }
-                    )
-                if len(buffer) == chunk_size:
-                    new_chunks.append(buffer)
-                    buffer = []
-            if buffer:
-                new_chunks.append(buffer)
-
-            new_node_names = set(current_api_nodes.keys()) - set(current_nodes_flat)
-            for new_node_name in sorted(new_node_names):
-                node_data = current_api_nodes[new_node_name]
-                node_info = {
-                    "name": new_node_name,
-                    "time_spent_on_queries": node_data["indices"]["search"][
-                        "query_time_in_millis"
-                    ],
-                    "queries_in_progress": node_data["indices"]["search"][
-                        "query_current"
-                    ],
-                    "number_of_fetches": node_data["indices"]["search"]["fetch_total"],
-                    "documents_indexed": node_data["indices"]["indexing"][
-                        "index_total"
-                    ],
-                    "cpu_used": node_data["os"]["cpu"]["percent"],
-                    "status": 1,
-                }
-                if new_chunks and len(new_chunks[-1]) < chunk_size:
-                    new_chunks[-1].append(node_info)
-                else:
-                    new_chunks.append([node_info])
-
-            tablist_keys = []
-            self.node_metrics = {}
-            for idx, chunk_data in enumerate(new_chunks):
-                key = f"node_metrics_{idx + 1}"
-                self.maindata[key] = []
-                for node in chunk_data:
-                    renamed_node = {
-                        "name": node["name"],
-                        f"time_spent_on_queries_{idx + 1}": node[
-                            "time_spent_on_queries"
-                        ],
-                        f"queries_in_progress_{idx + 1}": node["queries_in_progress"],
-                        f"number_of_fetches_{idx + 1}": node["number_of_fetches"],
-                        f"documents_indexed_{idx + 1}": node["documents_indexed"],
-                        f"cpu_used_{idx + 1}": node["cpu_used"],
-                        f"status": node["status"],
-                    }
-                    self.maindata[key].append(renamed_node)
-                self.node_metrics[key] = [n["name"] for n in chunk_data]
-                tablist_keys.append(key)
-
-            self.updateCounterValues(self.dictCounterValues)
+            # Known nodes keep their position; new nodes are added at the end.
+            # A known node missing from the API response is reported as down.
+            all_names = known_nodes + sorted(set(live_rows) - set(known_nodes))
+            chunks = [
+                all_names[i : i + chunk_size]
+                for i in range(0, len(all_names), chunk_size)
+            ]
+            self.node_metrics = {
+                f"node_metrics_{n + 1}": names for n, names in enumerate(chunks)
+            }
 
             if "tabs" not in self.maindata:
                 self.maindata["tabs"] = {}
-            self.maindata["tabs"]["Nodes"] = {"order": 4, "tablist": tablist_keys}
-            self.maindata["s247config"] = {"childdiscovery": tablist_keys}
+            discovery = []
+            for _table, title, columns in NODE_TABLES:
+                # Only columns that at least one live node reports
+                columns = [
+                    c for c in columns if any(c[0] in r for r in live_rows.values())
+                ]
+                table_keys = []
+                for n, names in enumerate(chunks, start=1):
+                    # Table name on the dashboard: "Node Overview", then "Node Overview 2"
+                    # for nodes 26-50. "/" is left out of the name ("Node Disk IO").
+                    key = column_name(title.replace("/", ""), n)
+                    self.maindata[key] = []
+                    for node_name in names:
+                        row = live_rows.get(node_name, {"name": node_name, "status": 0})
+                        entry = {"name": node_name}
+                        for col, label, _unit, _kind, _source in columns:
+                            entry[column_name(label, n)] = row.get(col, 0)
+                        entry["status"] = row["status"]
+                        self.maindata[key].append(entry)
+                    self.maindata["units"][key] = {
+                        column_name(label, n): unit for _c, label, unit, _k, _s in columns if unit
+                    }
+                    table_keys.append(key)
+                discovery.extend(table_keys)
+
+            # All node tables are shown in one "Nodes" tab, in the order of NODE_TABLES:
+            # Overview, Memory, Disk I/O, Thread Pools, Network I/O.
+            self.maindata["tabs"]["Nodes"] = {"order": 4, "tablist": list(discovery)}
+
+            self.updateCounterValues(self.dictCounterValues)
+            self.maindata["s247config"] = {"childdiscovery": discovery}
             return True
         except Exception as e:
             self.maindata["msg"] = str(e)
@@ -684,30 +821,34 @@ class esk:
             self.index_metrics = {}
             for idx, chunk_data in enumerate(new_chunks):
                 chunk_num = idx + 1
-                key = f"index_metrics_{chunk_num}"
-                self.maindata[key] = []
+                key = f"index_metrics_{chunk_num}"  # remembered in counter.json
+                # Table name on the dashboard: "Index Metrics", then "Index Metrics 2"
+                shown = column_name("Index Metrics", chunk_num)
+                self.maindata[shown] = []
                 for index_entry in chunk_data:
                     renamed_index = {
                         "name": index_entry["name"],
-                        f"primaries_store_size_{chunk_num}": index_entry[
+                        column_name("Primary Store Size", chunk_num): index_entry[
                             "primaries_store_size"
                         ],
-                        f"total_store_size_{chunk_num}": index_entry[
+                        column_name("Total Store Size", chunk_num): index_entry[
                             "total_store_size"
                         ],
-                        f"docs_count_{chunk_num}": index_entry["docs_count"],
-                        f"docs_deleted_{chunk_num}": index_entry["docs_deleted"],
-                        f"status": index_entry["status"],
+                        column_name("Docs Count", chunk_num): index_entry["docs_count"],
+                        column_name("Docs Deleted", chunk_num): index_entry[
+                            "docs_deleted"
+                        ],
+                        "status": index_entry["status"],
                     }
-                    self.maindata[key].append(renamed_index)
+                    self.maindata[shown].append(renamed_index)
                 # units are keyed per-chunk since the number of index_metrics_N
                 # tables is only known once the indices are actually chunked
-                self.maindata["units"][key] = {
-                    f"primaries_store_size_{chunk_num}": "bytes",
-                    f"total_store_size_{chunk_num}": "bytes",
+                self.maindata["units"][shown] = {
+                    column_name("Primary Store Size", chunk_num): "bytes",
+                    column_name("Total Store Size", chunk_num): "bytes",
                 }
                 self.index_metrics[key] = [n["name"] for n in chunk_data]
-                tablist_keys.append(key)
+                tablist_keys.append(shown)
 
             self.updateCounterValues(self.dictCounterValues)
 
