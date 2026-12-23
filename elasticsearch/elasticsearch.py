@@ -161,7 +161,7 @@ cluster_health_node_availability_metrics = {
     "Active shards percent": ("active_shards_percent_as_number"),
 }
 
-# Per-node tables. They follow the node tabs of ManageEngine Applications Manager
+# Per-node tables, all shown in the "Nodes" tab. They follow the node tabs of ManageEngine Applications Manager
 # (Overview, Memory Details, I/O Details, Thread Pools, Network).
 # Site24x7 allows 15 columns per table, and "name" and "status" are added to every
 # row, so each table has at most 13 metrics.
@@ -684,14 +684,16 @@ class esk:
             if "tabs" not in self.maindata:
                 self.maindata["tabs"] = {}
             discovery = []
-            for order, (table, title, columns) in enumerate(NODE_TABLES, start=4):
+            for _table, title, columns in NODE_TABLES:
                 # Only columns that at least one live node reports
                 columns = [
                     c for c in columns if any(c[0] in r for r in live_rows.values())
                 ]
                 table_keys = []
                 for n, names in enumerate(chunks, start=1):
-                    key = f"{table}_{n}"
+                    # Table name on the dashboard: "Node Overview", then "Node Overview 2"
+                    # for nodes 26-50. "/" is left out of the name ("Node Disk IO").
+                    key = column_name(title.replace("/", ""), n)
                     self.maindata[key] = []
                     for node_name in names:
                         row = live_rows.get(node_name, {"name": node_name, "status": 0})
@@ -704,8 +706,11 @@ class esk:
                         column_name(label, n): unit for _c, label, unit, _k, _s in columns if unit
                     }
                     table_keys.append(key)
-                self.maindata["tabs"][title] = {"order": order, "tablist": table_keys}
                 discovery.extend(table_keys)
+
+            # All node tables are shown in one "Nodes" tab, in the order of NODE_TABLES:
+            # Overview, Memory, Disk I/O, Thread Pools, Network I/O.
+            self.maindata["tabs"]["Nodes"] = {"order": 4, "tablist": list(discovery)}
 
             self.updateCounterValues(self.dictCounterValues)
             self.maindata["s247config"] = {"childdiscovery": discovery}
@@ -816,8 +821,10 @@ class esk:
             self.index_metrics = {}
             for idx, chunk_data in enumerate(new_chunks):
                 chunk_num = idx + 1
-                key = f"index_metrics_{chunk_num}"
-                self.maindata[key] = []
+                key = f"index_metrics_{chunk_num}"  # remembered in counter.json
+                # Table name on the dashboard: "Index Metrics", then "Index Metrics 2"
+                shown = column_name("Index Metrics", chunk_num)
+                self.maindata[shown] = []
                 for index_entry in chunk_data:
                     renamed_index = {
                         "name": index_entry["name"],
@@ -833,21 +840,21 @@ class esk:
                         ],
                         "status": index_entry["status"],
                     }
-                    self.maindata[key].append(renamed_index)
+                    self.maindata[shown].append(renamed_index)
                 # units are keyed per-chunk since the number of index_metrics_N
                 # tables is only known once the indices are actually chunked
-                self.maindata["units"][key] = {
+                self.maindata["units"][shown] = {
                     column_name("Primary Store Size", chunk_num): "bytes",
                     column_name("Total Store Size", chunk_num): "bytes",
                 }
                 self.index_metrics[key] = [n["name"] for n in chunk_data]
-                tablist_keys.append(key)
+                tablist_keys.append(shown)
 
             self.updateCounterValues(self.dictCounterValues)
 
             if "tabs" not in self.maindata:
                 self.maindata["tabs"] = {}
-            self.maindata["tabs"]["Indices"] = {"order": 9, "tablist": tablist_keys}
+            self.maindata["tabs"]["Indices"] = {"order": 5, "tablist": tablist_keys}
             if "s247config" not in self.maindata:
                 self.maindata["s247config"] = {"childdiscovery": []}
             self.maindata["s247config"]["childdiscovery"].extend(tablist_keys)
