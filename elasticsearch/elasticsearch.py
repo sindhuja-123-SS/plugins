@@ -161,62 +161,116 @@ cluster_health_node_availability_metrics = {
     "Active shards percent": ("active_shards_percent_as_number"),
 }
 
-# Per-node tables, one per category. Site24x7 allows 15 columns per table, and
-# "name" and "status" are added to every row, so each table has at most 13 metrics.
-# Each column: (key, dashboard label, unit, path in /_nodes/stats, kind)
-#   kind "value"   = reported as it is
-#   kind "change"  = running total, reported as the growth since the previous run
-#   kind "percent" = calculated from two values, see node_row()
+# Per-node tables. They follow the node tabs of ManageEngine Applications Manager
+# (Overview, Memory Details, I/O Details, Thread Pools, Network).
+# Site24x7 allows 15 columns per table, and "name" and "status" are added to every
+# row, so each table has at most 13 metrics.
+#
+# Each column: (key, dashboard label, unit, kind, source)
+#   "value"   source = path          reported as it is
+#   "free"    source = path          100 minus the percentage at path
+#   "change"  source = [paths]       running total(s): growth since the previous run
+#   "kb"      source = path          like "change", converted from bytes to KB
+#   "average" source = (time, count) time per operation since the previous run (ms)
+#   "rate"    source = path          per second since the previous run
+#   "percent" source = (used, total) used / total * 100
+#   "used"    source = (free, total) (total - free) / total * 100
+SEARCH = ("indices", "search")
 NODE_TABLES = [
-    ("node_performance", "Node Performance", [
-        ("cpu_used", "CPU Used", "%", ("os", "cpu", "percent"), "value"),
-        ("load_1m", "Load Average 1m", None, ("os", "cpu", "load_average", "1m"), "value"),
-        ("queries_in_progress", "Active Queries", None, ("indices", "search", "query_current"), "value"),
-        ("time_spent_on_queries", "Query Time", "ms", ("indices", "search", "query_time_in_millis"), "value"),
-        ("number_of_fetches", "Total Fetches", None, ("indices", "search", "fetch_total"), "value"),
-        ("documents_indexed", "Docs Indexed", None, ("indices", "indexing", "index_total"), "value"),
-        ("indexing_time", "Indexing Time", "ms", ("indices", "indexing", "index_time_in_millis"), "change"),
-        ("merge_time", "Merge Time", "ms", ("indices", "merges", "total_time_in_millis"), "change"),
-        ("refresh_time", "Refresh Time", "ms", ("indices", "refresh", "total_time_in_millis"), "change"),
-        ("search_queue", "Search Queue", None, ("thread_pool", "search", "queue"), "value"),
-        ("search_rejected", "Search Rejected", None, ("thread_pool", "search", "rejected"), "change"),
-        ("write_queue", "Write Queue", None, ("thread_pool", "write", "queue"), "value"),
-        ("write_rejected", "Write Rejected", None, ("thread_pool", "write", "rejected"), "change"),
+    ("node_overview", "Node Overview", [
+        ("cpu_used", "CPU Used", "%", "value", ("os", "cpu", "percent")),
+        ("load_1m", "Load Average 1m", None, "value", ("os", "cpu", "load_average", "1m")),
+        ("load_5m", "Load Average 5m", None, "value", ("os", "cpu", "load_average", "5m")),
+        ("load_15m", "Load Average 15m", None, "value", ("os", "cpu", "load_average", "15m")),
+        ("avg_query_time", "Avg Query Time", "ms", "average",
+         (SEARCH + ("query_time_in_millis",), SEARCH + ("query_total",))),
+        ("avg_fetch_time", "Avg Fetch Time", "ms", "average",
+         (SEARCH + ("fetch_time_in_millis",), SEARCH + ("fetch_total",))),
+        ("avg_index_time", "Avg Index Time", "ms", "average",
+         (("indices", "indexing", "index_time_in_millis"), ("indices", "indexing", "index_total"))),
+        ("avg_delete_time", "Avg Delete Time", "ms", "average",
+         (("indices", "indexing", "delete_time_in_millis"), ("indices", "indexing", "delete_total"))),
+        ("avg_get_time", "Avg Get Time", "ms", "average",
+         (("indices", "get", "time_in_millis"), ("indices", "get", "total"))),
+        ("avg_merge_time", "Avg Merge Time", "ms", "average",
+         (("indices", "merges", "total_time_in_millis"), ("indices", "merges", "total"))),
+        ("avg_refresh_time", "Avg Refresh Time", "ms", "average",
+         (("indices", "refresh", "total_time_in_millis"), ("indices", "refresh", "total"))),
+        ("avg_flush_time", "Avg Flush Time", "ms", "average",
+         (("indices", "flush", "total_time_in_millis"), ("indices", "flush", "total"))),
+        ("indexing_rate", "Indexing Rate", "docs/sec", "rate", ("indices", "indexing", "index_total")),
     ]),
     ("node_memory", "Node Memory", [
-        ("os_memory_used", "Memory Used", "%", ("os", "mem", "used_percent"), "value"),
-        ("swap_used", "Swap Used", "bytes", ("os", "swap", "used_in_bytes"), "value"),
-        ("jvm_heap_used", "JVM Heap Used", "%", ("jvm", "mem", "heap_used_percent"), "value"),
-        ("jvm_heap_used_bytes", "JVM Heap Used Size", "bytes", ("jvm", "mem", "heap_used_in_bytes"), "value"),
-        ("jvm_heap_max", "JVM Heap Max", "bytes", ("jvm", "mem", "heap_max_in_bytes"), "value"),
-        ("jvm_non_heap_used", "Non Heap Used", "bytes", ("jvm", "mem", "non_heap_used_in_bytes"), "value"),
-        ("jvm_gc_young_count", "GC Young Count", None, ("jvm", "gc", "collectors", "young", "collection_count"), "change"),
-        ("jvm_gc_young_time", "GC Young Time", "ms", ("jvm", "gc", "collectors", "young", "collection_time_in_millis"), "change"),
-        ("jvm_gc_old_count", "GC Old Count", None, ("jvm", "gc", "collectors", "old", "collection_count"), "change"),
-        ("jvm_gc_old_time", "GC Time", "ms", ("jvm", "gc", "collectors", "old", "collection_time_in_millis"), "change"),
-        ("fielddata_memory", "Field Data Memory", "bytes", ("indices", "fielddata", "memory_size_in_bytes"), "value"),
-        ("query_cache_memory", "Query Cache Memory", "bytes", ("indices", "query_cache", "memory_size_in_bytes"), "value"),
-        ("breaker_tripped", "Breaker Trips", None, ("breakers", "parent", "tripped"), "change"),
+        ("os_memory_used", "Memory Used", "%", "value", ("os", "mem", "used_percent")),
+        ("swap_used", "Swap Used", "bytes", "value", ("os", "swap", "used_in_bytes")),
+        ("heap_used", "Heap Used", "%", "value", ("jvm", "mem", "heap_used_percent")),
+        ("heap_free", "Heap Free", "%", "free", ("jvm", "mem", "heap_used_percent")),
+        ("heap_used_size", "Heap Used Size", "bytes", "value", ("jvm", "mem", "heap_used_in_bytes")),
+        ("heap_max", "Heap Max", "bytes", "value", ("jvm", "mem", "heap_max_in_bytes")),
+        ("non_heap_used", "Non Heap Used", "%", "percent",
+         (("jvm", "mem", "non_heap_used_in_bytes"), ("jvm", "mem", "non_heap_committed_in_bytes"))),
+        ("gc_young_count", "GC Young Count", None, "change",
+         [("jvm", "gc", "collectors", "young", "collection_count")]),
+        ("gc_young_time", "GC Young Time", "ms", "change",
+         [("jvm", "gc", "collectors", "young", "collection_time_in_millis")]),
+        ("gc_old_count", "GC Old Count", None, "change",
+         [("jvm", "gc", "collectors", "old", "collection_count")]),
+        ("gc_old_time", "GC Old Time", "ms", "change",
+         [("jvm", "gc", "collectors", "old", "collection_time_in_millis")]),
+        ("direct_buffer", "Direct Buffer Used", "bytes", "value",
+         ("jvm", "buffer_pools", "direct", "used_in_bytes")),
+        ("mapped_buffer", "Mapped Buffer Used", "bytes", "value",
+         ("jvm", "buffer_pools", "mapped", "used_in_bytes")),
     ]),
     ("node_disk_io", "Node Disk I/O", [
-        ("disk_used", "Disk Used", "%", None, "percent"),
-        ("disk_total", "Disk Total", "bytes", ("fs", "total", "total_in_bytes"), "value"),
-        ("disk_available", "Disk Available", "bytes", ("fs", "total", "available_in_bytes"), "value"),
-        ("disk_read", "Disk Read", "KB", ("fs", "io_stats", "total", "read_kilobytes"), "change"),
-        ("disk_write", "Disk Written", "KB", ("fs", "io_stats", "total", "write_kilobytes"), "change"),
-        ("disk_read_ops", "Disk Read Ops", None, ("fs", "io_stats", "total", "read_operations"), "change"),
-        ("disk_write_ops", "Disk Write Ops", None, ("fs", "io_stats", "total", "write_operations"), "change"),
-        ("store_size", "Store Size", "bytes", ("indices", "store", "size_in_bytes"), "value"),
-        ("open_files", "Open Files Used", "%", None, "percent"),
+        ("disk_used", "Disk Used", "%", "used",
+         (("fs", "total", "available_in_bytes"), ("fs", "total", "total_in_bytes"))),
+        ("disk_available", "Disk Available", "bytes", "value", ("fs", "total", "available_in_bytes")),
+        ("disk_read_count", "Disk Read Count", None, "change", [("fs", "io_stats", "total", "read_operations")]),
+        ("disk_write_count", "Disk Write Count", None, "change", [("fs", "io_stats", "total", "write_operations")]),
+        ("disk_read_size", "Disk Read Size", "KB", "change", [("fs", "io_stats", "total", "read_kilobytes")]),
+        ("disk_write_size", "Disk Write Size", "KB", "change", [("fs", "io_stats", "total", "write_kilobytes")]),
+        ("store_size", "Store Size", "bytes", "value", ("indices", "store", "size_in_bytes")),
+        ("fielddata_size", "Field Data Cache", "bytes", "value", ("indices", "fielddata", "memory_size_in_bytes")),
+        ("query_cache_size", "Query Cache", "bytes", "value", ("indices", "query_cache", "memory_size_in_bytes")),
+        ("request_cache_size", "Request Cache", "bytes", "value", ("indices", "request_cache", "memory_size_in_bytes")),
+        ("cache_evictions", "Cache Evictions", None, "change", [
+            ("indices", "fielddata", "evictions"),
+            ("indices", "query_cache", "evictions"),
+            ("indices", "request_cache", "evictions"),
+        ]),
+        ("breaker_used", "Parent Breaker Used", "%", "percent",
+         (("breakers", "parent", "estimated_size_in_bytes"), ("breakers", "parent", "limit_size_in_bytes"))),
+        ("breaker_tripped", "Breakers Tripped", None, "change", [
+            ("breakers", name, "tripped")
+            for name in ("parent", "fielddata", "request", "in_flight_requests", "accounting")
+        ]),
+    ]),
+    ("node_thread_pools", "Node Thread Pools", [
+        ("search_active", "Search Active", None, "value", ("thread_pool", "search", "active")),
+        ("search_queue", "Search Queue", None, "value", ("thread_pool", "search", "queue")),
+        ("search_rejected", "Search Rejected", None, "change", [("thread_pool", "search", "rejected")]),
+        ("search_largest", "Search Largest", None, "value", ("thread_pool", "search", "largest")),
+        ("write_active", "Write Active", None, "value", ("thread_pool", "write", "active")),
+        ("write_queue", "Write Queue", None, "value", ("thread_pool", "write", "queue")),
+        ("write_rejected", "Write Rejected", None, "change", [("thread_pool", "write", "rejected")]),
+        ("write_largest", "Write Largest", None, "value", ("thread_pool", "write", "largest")),
+        ("get_active", "Get Active", None, "value", ("thread_pool", "get", "active")),
+        ("get_queue", "Get Queue", None, "value", ("thread_pool", "get", "queue")),
+        ("get_rejected", "Get Rejected", None, "change", [("thread_pool", "get", "rejected")]),
+        ("management_active", "Management Active", None, "value", ("thread_pool", "management", "active")),
+        ("active_queries", "Active Queries", None, "value", SEARCH + ("query_current",)),
     ]),
     ("node_network_io", "Node Network I/O", [
-        ("network_received", "Network Received", "bytes", ("transport", "rx_size_in_bytes"), "change"),
-        ("network_sent", "Network Sent", "bytes", ("transport", "tx_size_in_bytes"), "change"),
-        ("network_rx_count", "Packets Received", None, ("transport", "rx_count"), "change"),
-        ("network_tx_count", "Packets Sent", None, ("transport", "tx_count"), "change"),
-        ("transport_open", "Transport Connections", None, ("transport", "server_open"), "value"),
-        ("http_open", "HTTP Connections", None, ("http", "current_open"), "value"),
-        ("http_opened", "HTTP Connections Opened", None, ("http", "total_opened"), "change"),
+        ("transmitted", "Transmitted", "KB", "kb", ("transport", "tx_size_in_bytes")),
+        ("received", "Received", "KB", "kb", ("transport", "rx_size_in_bytes")),
+        ("transmitted_packets", "Transmitted Packets", None, "change", [("transport", "tx_count")]),
+        ("received_packets", "Received Packets", None, "change", [("transport", "rx_count")]),
+        ("transport_connections", "Transport Connections", None, "value", ("transport", "server_open")),
+        ("http_current", "HTTP Current Conn", None, "value", ("http", "current_open")),
+        ("http_total", "HTTP Total Conn", None, "value", ("http", "total_opened")),
+        ("open_files", "Open Files Used", "%", "percent",
+         (("process", "open_file_descriptors"), ("process", "max_file_descriptors"))),
     ]),
 ]
 
@@ -553,39 +607,55 @@ class esk:
     def node_row(self, node_name, node_data):
         """Read every column of every node table for one node that is up."""
         row = {"name": node_name, "status": 1}
+        now = time.time()
         previous = self.node_counters.get(node_name, {})
-        current = {}
+        seconds = now - previous["_time"] if "_time" in previous else 0
+        current = {"_time": now}
+
+        def growth(key, path):
+            """Growth of a running total since the previous run (None if missing)."""
+            value = get_path(node_data, path)
+            if value is None:
+                return None
+            current[key] = value
+            before = previous.get(key, value)
+            # A smaller value means the node restarted and began counting from 0.
+            return value - before if value >= before else value
+
         for _table, _title, columns in NODE_TABLES:
-            for key, _label, _unit, path, kind in columns:
-                if kind == "percent":
-                    value = self.node_percent(key, node_data)
-                    if value is not None:
-                        row[key] = value
-                    continue
-                value = get_path(node_data, path)
-                if value is None:
-                    continue  # not reported by this node (for example disk I/O on Windows)
-                if kind == "change":
-                    current[key] = value
-                    before = previous.get(key, value)
-                    # A smaller value means the node restarted and began counting from 0.
-                    value = value - before if value >= before else value
-                row[key] = value
+            for key, _label, _unit, kind, source in columns:
+                value = None
+                if kind == "value":
+                    value = get_path(node_data, source)
+                elif kind == "free":
+                    used = get_path(node_data, source)
+                    value = None if used is None else 100 - used
+                elif kind in ("percent", "used"):
+                    first = get_path(node_data, source[0])
+                    total = get_path(node_data, source[1])
+                    if first is not None and total:
+                        used = first if kind == "percent" else total - first
+                        value = round(used * 100.0 / total, 2)
+                elif kind == "change":
+                    parts = [growth(f"{key}_{n}", path) for n, path in enumerate(source)]
+                    parts = [v for v in parts if v is not None]
+                    value = sum(parts) if parts else None
+                elif kind == "kb":
+                    grown = growth(key, source)
+                    value = None if grown is None else round(grown / 1024.0, 2)
+                elif kind == "average":
+                    spent = growth(f"{key}_time", source[0])
+                    count = growth(f"{key}_count", source[1])
+                    if spent is not None and count is not None:
+                        value = round(spent / count, 2) if count else 0
+                elif kind == "rate":
+                    grown = growth(key, source)
+                    if grown is not None:
+                        value = round(grown / seconds, 2) if seconds > 0 else 0
+                if value is not None:
+                    row[key] = value
         self.node_counters[node_name] = current
         return row
-
-    def node_percent(self, key, node_data):
-        """Columns calculated from two values. None when a value is missing."""
-        if key == "disk_used":
-            total = get_path(node_data, ("fs", "total", "total_in_bytes"))
-            free = get_path(node_data, ("fs", "total", "available_in_bytes"))
-        else:  # open_files
-            used = get_path(node_data, ("process", "open_file_descriptors"))
-            total = get_path(node_data, ("process", "max_file_descriptors"))
-            free = None if used is None or total is None else total - used
-        if not total or free is None:
-            return None
-        return round((total - free) * 100.0 / total, 2)
 
     def all_node_metrics(self, nodesdata):
         try:
@@ -626,12 +696,12 @@ class esk:
                     for node_name in names:
                         row = live_rows.get(node_name, {"name": node_name, "status": 0})
                         entry = {"name": node_name}
-                        for col, label, _unit, _path, _kind in columns:
+                        for col, label, _unit, _kind, _source in columns:
                             entry[column_name(label, n)] = row.get(col, 0)
                         entry["status"] = row["status"]
                         self.maindata[key].append(entry)
                     self.maindata["units"][key] = {
-                        column_name(label, n): unit for _c, label, unit, _p, _k in columns if unit
+                        column_name(label, n): unit for _c, label, unit, _k, _s in columns if unit
                     }
                     table_keys.append(key)
                 self.maindata["tabs"][title] = {"order": order, "tablist": table_keys}
@@ -777,7 +847,7 @@ class esk:
 
             if "tabs" not in self.maindata:
                 self.maindata["tabs"] = {}
-            self.maindata["tabs"]["Indices"] = {"order": 8, "tablist": tablist_keys}
+            self.maindata["tabs"]["Indices"] = {"order": 9, "tablist": tablist_keys}
             if "s247config" not in self.maindata:
                 self.maindata["s247config"] = {"childdiscovery": []}
             self.maindata["s247config"]["childdiscovery"].extend(tablist_keys)
