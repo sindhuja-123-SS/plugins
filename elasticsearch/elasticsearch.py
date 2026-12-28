@@ -16,6 +16,13 @@ urllib3.disable_warnings()
 warnings.filterwarnings("ignore")
 
 PLUGIN_VERSION = 1
+
+# HTTPS certificate check (used when ssl_option is "true"):
+#   verify_ssl "true"  -> the server certificate is checked (recommended). If Elasticsearch uses
+#                         its own CA (default for Elasticsearch 8+), set cafile to that CA file,
+#                         e.g. <elasticsearch>/config/certs/http_ca.crt
+#   verify_ssl "false" -> no check (not recommended: credentials can be intercepted)
+VERIFY_SSL = "true"
 HEARTBEAT = True
 
 ELASTICSEARCH_SLOW_LOG_LOG_TYPE_NAME = "Elasticsearch Slow Log"
@@ -302,6 +309,7 @@ class esk:
         self.password = args.password
         self.ssl_option = args.ssl_option
         self.cafile = args.cafile
+        self.verify_ssl = str(getattr(args, "verify_ssl", VERIFY_SSL))
         self.url_time_out = args.url_time_out
         self.read_time_out = args.read_time_out
         self.logsenabled = args.elasticsearch_slow_log_enabled
@@ -376,6 +384,13 @@ class esk:
         else:
             self.url = "https://" + self.hostname + ":" + str(self.port)
             self.ssl_option = True
+        # requests "verify": False = no check, a file path = check with that CA, True = system CAs
+        if self.verify_ssl.strip().lower() == "false":
+            self.verify = False
+        elif self.cafile and str(self.cafile).strip() not in ("None", ""):
+            self.verify = str(self.cafile).strip()
+        else:
+            self.verify = True
         self.dictCounterValues = {}
         self.loadCounterValues()
 
@@ -544,7 +559,7 @@ class esk:
                 url,
                 timeout=(self.url_time_out, self.read_time_out),
                 auth=HTTPBasicAuth(self.username, self.password),
-                verify=False,
+                verify=self.verify,
             )
             r.raise_for_status()
         except requests.exceptions.HTTPError as herror:
@@ -1015,6 +1030,11 @@ def run(param):
         logs_enabled,
         log_file_path,
     )
+    args.verify_ssl = (
+        clean_quotes(param.get("verify_ssl"))
+        if param and param.get("verify_ssl")
+        else VERIFY_SSL
+    )
     elasticsearch_instance = esk(args)
     result = elasticsearch_instance.metriccollector()
 
@@ -1068,6 +1088,12 @@ if __name__ == "__main__":
     )
     parser.add_argument(
         "--cafile", help="cafile for the Elasticsearch", nargs="?", default=cafile
+    )
+    parser.add_argument(
+        "--verify_ssl",
+        help="Check the HTTPS certificate: true (default) or false",
+        nargs="?",
+        default=VERIFY_SSL,
     )
     parser.add_argument(
         "--elasticsearch_slow_log_enabled",

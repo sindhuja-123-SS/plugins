@@ -1,0 +1,7 @@
+# Python packages used to build the Windows metric.exe files (all plugins).
+# This file lists what we ask for; windows-plugin-requirements.txt is the locked result
+# (exact versions + hashes of every indirect dependency). Regenerate it on Windows with:
+#   pip-compile --generate-hashes --allow-unsafe --strip-extras --output-file .github/windows-plugin-requirements.txt .github/windows-plugin-requirements.in
+pyinstaller==6.16.0
+requests>=2.33.0
+urllib3>=2.8.0
